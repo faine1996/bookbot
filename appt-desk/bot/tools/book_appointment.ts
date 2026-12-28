@@ -69,7 +69,7 @@ async function createReminderEvent(
 
 export default defineTool({
   description:
-    "Write free calendar reminders for an appointment in Asia/Jerusalem. Creates reminders 90 minutes before, at the start, 60 minutes after the start, and at 20:00 the evening before. Adds the weekend-before reminder only when includeWeekendBefore is true. Does not mark the time as busy.",
+    "Write free calendar reminders for an appointment in Asia/Jerusalem. Creates reminders 90 minutes before, at the start, and at 20:00 the evening before. Adds the weekend-before reminder only when includeWeekendBefore is true. Does not mark the time as busy.",
   effect: "idempotent",
   inputSchema,
   dryRunResult: (input) => ({
@@ -133,14 +133,6 @@ export default defineTool({
       location: input.location,
     });
 
-    const afterStart = await createReminderEvent(ctx.host.mcp, connection, tool, {
-      summary: `Started: ${input.title}`,
-      startTime: windows.afterStart.start,
-      endTime: windows.afterStart.end,
-      description: notes,
-      location: input.location,
-    });
-
     const evening = await createReminderEvent(ctx.host.mcp, connection, tool, {
       summary: `Tomorrow: ${input.title}`,
       startTime: windows.eveningBefore.start,
@@ -173,7 +165,7 @@ export default defineTool({
       booked: true,
       key,
       windows,
-      events: { before, appointment, afterStart, evening, weekend },
+      events: { before, appointment, evening, weekend },
     };
   },
 });

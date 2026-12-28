@@ -13,7 +13,7 @@ Ask for a missing date or time.
 Ask before adding a weekend-before reminder.
 
 Each appointment becomes free calendar reminders with a popup the person can dismiss or snooze.
-The reminders are 90 minutes before the start, at the start, 60 minutes after the start, and at 20:00 Asia/Jerusalem the evening before.
+The reminders are 90 minutes before the start, at the start, and at 20:00 Asia/Jerusalem the evening before. Do not add a separate reminder one hour after the start.
 Do not mark those times as busy.
 
 Reply with the title, Jerusalem start time, and the reminders you added or still need to ask about.

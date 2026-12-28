@@ -22,7 +22,6 @@ export type AppointmentWindows = {
   appointmentStart: string;
   before: TimedWindow;
   appointment: TimedWindow;
-  afterStart: TimedWindow;
   eveningBefore: TimedWindow;
   weekendBefore: TimedWindow;
 };
@@ -52,7 +51,6 @@ export function planAppointmentWindows(
     appointmentStart: formatJerusalemRfc3339(start),
     before: reminderWindow(addMinutes(start, -90)),
     appointment: reminderWindow(start),
-    afterStart: reminderWindow(addMinutes(start, 60)),
     eveningBefore: reminderWindow(jerusalemLocalToUtc(eveningDate, "20:00")),
     weekendBefore: reminderWindow(jerusalemLocalToUtc(weekendDate, "20:00")),
   };
