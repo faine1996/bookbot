@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Appointment capture</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: Georgia, "Times New Roman", serif;
+        background: #f6f1e8;
+        color: #1f1a14;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 40rem;
+        padding: 1.5rem;
+      }
+      h1 {
+        font-size: 1.6rem;
+        margin-bottom: 0.25rem;
+      }
+      p,
+      label {
+        line-height: 1.45;
+      }
+      textarea,
+      input,
+      select,
+      button {
+        font: inherit;
+      }
+      textarea,
+      input,
+      select {
+        width: 100%;
+        box-sizing: border-box;
+        margin: 0.35rem 0 0.9rem;
+        padding: 0.6rem;
+        border: 1px solid #cbbba3;
+        background: #fffdf8;
+      }
+      .row {
+        display: flex;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+      }
+      button {
+        border: 0;
+        background: #1f1a14;
+        color: #f6f1e8;
+        padding: 0.65rem 0.9rem;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: #6d5a43;
+      }
+      #status {
+        min-height: 1.4rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Appointment capture</h1>
+    <p>
+      Speak or type the appointment. Times are treated as Israel time. This page
+      builds the message for appt-desk. After the agent is deployed, paste the
+      message into the playground, or send it from an Android SMS automation.
+    </p>
+    <label for="title">Title</label>
+    <input id="title" placeholder="Clinic, dentist, garage…" />
+    <label for="date">Date</label>
+    <input id="date" type="date" />
+    <label for="time">Time</label>
+    <input id="time" type="time" />
+    <label for="notes">What you heard or the SMS text</label>
+    <textarea id="notes" rows="6" placeholder="Tuesday at 10, Dr Cohen…"></textarea>
+    <label for="speechLang">Speech language</label>
+    <select id="speechLang">
+      <option value="he-IL" selected>Hebrew</option>
+      <option value="en-US">English</option>
+    </select>
+    <div class="row">
+      <button type="button" id="listen">Speak</button>
+      <button type="button" id="build">Build message</button>
+      <button type="button" class="secondary" id="copy">Copy message</button>
+    </div>
+    <p id="status"></p>
+    <label for="message">Message for appt-desk</label>
+    <textarea id="message" rows="7" readonly></textarea>
+    <script>
+      const title = document.getElementById("title");
+      const date = document.getElementById("date");
+      const time = document.getElementById("time");
+      const notes = document.getElementById("notes");
+      const message = document.getElementById("message");
+      const status = document.getElementById("status");
+
+      function buildMessage() {
+        const lines = [
+          "Please add this appointment to my calendar in my usual way.",
+          title.value ? `Title: ${title.value}` : null,
+          date.value ? `Date: ${date.value}` : null,
+          time.value ? `Time: ${time.value} Asia/Jerusalem` : null,
+          notes.value ? `Details: ${notes.value}` : null,
+        ].filter(Boolean);
+        message.value = lines.join("\n");
+        status.textContent = "Message ready. Copy it into the agent chat.";
+      }
+
+      document.getElementById("build").addEventListener("click", buildMessage);
+      document.getElementById("copy").addEventListener("click", async () => {
+        if (!message.value) buildMessage();
+        try {
+          await navigator.clipboard.writeText(message.value);
+          status.textContent = "Copied.";
+        } catch {
+          status.textContent = "Copy was blocked. Select the message and copy it yourself.";
+        }
+      });
+      document.getElementById("listen").addEventListener("click", () => {
+        const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!Speech) {
+          status.textContent = "This browser has no speech recognition. Type instead.";
+          return;
+        }
+        const recognition = new Speech();
+        recognition.lang = document.getElementById("speechLang").value;
+        recognition.onresult = (event) => {
+          notes.value = event.results[0][0].transcript;
+          status.textContent = "Heard the appointment. Check the date and time.";
+        };
+        recognition.onerror = () => {
+          status.textContent = "Speech recognition failed. Type instead.";
+        };
+        recognition.start();
+        status.textContent = "Listening…";
+      });
+    </script>
+  </body>
+</html>
