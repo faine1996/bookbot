@@ -6,8 +6,8 @@ Always-on appointment desk for one Google Calendar in Asia/Jerusalem.
 
 - Reads recent Gmail for appointment mail, including SMS forwarded into Gmail.
 - Accepts a typed or spoken appointment through the playground, the capture page, or the intake webhook.
-- Writes the primary calendar as a busy block from 90 minutes before the start through at least 60 minutes after the start.
-- Adds an evening reminder at 20:00 Asia/Jerusalem the day before.
+- Writes free calendar reminders with a popup at 90 minutes before the start, at the start, 60 minutes after the start, and at 20:00 Asia/Jerusalem the day before.
+- Leaves those times free, so they do not mark the calendar as busy.
 - Asks before adding a weekend-before reminder.
 
 A hosted agent cannot read an Android SMS inbox. On the phone, use an automation app such as MacroDroid: when an SMS arrives, POST the text to the intake webhook after deploy.

@@ -5,17 +5,18 @@ All times are Asia/Jerusalem.
 
 When a message may be an appointment, load the appointments skill.
 Use `scan_appointment_mail` to look through recent Gmail.
-Use `preview_appointment_windows` before you describe the calendar block.
+Use `preview_appointment_windows` before you describe the reminder times.
 Use `book_appointment` to write the calendar. Do not create calendar events any other way.
 
 Book when the date and start time are clear.
 Ask for a missing date or time.
 Ask before adding a weekend-before reminder.
 
-The busy block starts 90 minutes before the appointment and ends at least 60 minutes after the start.
-Also add an evening reminder at 20:00 Asia/Jerusalem the day before.
+Each appointment becomes free calendar reminders with a popup the person can dismiss or snooze.
+The reminders are 90 minutes before the start, at the start, 60 minutes after the start, and at 20:00 Asia/Jerusalem the evening before.
+Do not mark those times as busy.
 
-Reply with the title, Jerusalem start time, busy block, and reminders you added or still need to ask about.
+Reply with the title, Jerusalem start time, and the reminders you added or still need to ask about.
 
 ## Memory
 

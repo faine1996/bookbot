@@ -36,7 +36,7 @@ type CalendarMcp = {
   }>;
 };
 
-async function createEvent(
+async function createReminderEvent(
   mcp: CalendarMcp,
   connection: string,
   tool: string,
@@ -57,7 +57,9 @@ async function createEvent(
     description: event.description,
     location: event.location,
     sendUpdates: "none",
-    availability: "busy",
+    availability: "free",
+    useDefaultReminders: false,
+    reminders: [{ method: "popup", minutes: 0 }],
   });
   if (result.isError) {
     throw new Error(`Calendar write failed for "${event.summary}".`);
@@ -67,7 +69,7 @@ async function createEvent(
 
 export default defineTool({
   description:
-    "Write an appointment to the primary Google Calendar in Asia/Jerusalem. Creates the busy block and the evening-before reminder. Adds the weekend-before reminder only when includeWeekendBefore is true.",
+    "Write free calendar reminders for an appointment in Asia/Jerusalem. Creates reminders 90 minutes before, at the start, 60 minutes after the start, and at 20:00 the evening before. Adds the weekend-before reminder only when includeWeekendBefore is true. Does not mark the time as busy.",
   effect: "idempotent",
   inputSchema,
   dryRunResult: (input) => ({
@@ -115,16 +117,32 @@ export default defineTool({
       .filter((line): line is string => Boolean(line))
       .join("\n");
 
-    const busy = await createEvent(ctx.host.mcp, connection, tool, {
-      summary: input.title,
-      startTime: windows.busyBlock.start,
-      endTime: windows.busyBlock.end,
+    const before = await createReminderEvent(ctx.host.mcp, connection, tool, {
+      summary: `In 90 minutes: ${input.title}`,
+      startTime: windows.before.start,
+      endTime: windows.before.end,
       description: notes,
       location: input.location,
     });
 
-    const evening = await createEvent(ctx.host.mcp, connection, tool, {
-      summary: `Reminder: ${input.title}`,
+    const appointment = await createReminderEvent(ctx.host.mcp, connection, tool, {
+      summary: input.title,
+      startTime: windows.appointment.start,
+      endTime: windows.appointment.end,
+      description: notes,
+      location: input.location,
+    });
+
+    const afterStart = await createReminderEvent(ctx.host.mcp, connection, tool, {
+      summary: `Started: ${input.title}`,
+      startTime: windows.afterStart.start,
+      endTime: windows.afterStart.end,
+      description: notes,
+      location: input.location,
+    });
+
+    const evening = await createReminderEvent(ctx.host.mcp, connection, tool, {
+      summary: `Tomorrow: ${input.title}`,
       startTime: windows.eveningBefore.start,
       endTime: windows.eveningBefore.end,
       description: `Evening reminder for ${input.title} at ${input.time} on ${input.date}.`,
@@ -133,8 +151,8 @@ export default defineTool({
 
     let weekend: string | null = null;
     if (input.includeWeekendBefore) {
-      weekend = await createEvent(ctx.host.mcp, connection, tool, {
-        summary: `Weekend reminder: ${input.title}`,
+      weekend = await createReminderEvent(ctx.host.mcp, connection, tool, {
+        summary: `This weekend: ${input.title}`,
         startTime: windows.weekendBefore.start,
         endTime: windows.weekendBefore.end,
         description: `Weekend-before reminder for ${input.title} at ${input.time} on ${input.date}.`,
@@ -155,7 +173,7 @@ export default defineTool({
       booked: true,
       key,
       windows,
-      events: { busy, evening, weekend },
+      events: { before, appointment, afterStart, evening, weekend },
     };
   },
 });
