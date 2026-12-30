@@ -1,18 +1,15 @@
 "use strict";
 
 /**
- * Reviewer pool. Each entry is a different model family so a review
- * can stay independent of the model that wrote the change.
- *
- * Prefer a strong reviewer first. The selector skips any family that
- * authored the pull request.
+ * First-party reviewer pool. Older Grok models come first so a review
+ * stays on the included Grok plan and still uses a different model
+ * from the one that wrote the change.
  */
 const REVIEWER_POOL = [
-  { id: "claude-opus-5-6", family: "claude" },
-  { id: "gpt-6.3-astra", family: "openai" },
-  { id: "gemini-4-neon", family: "gemini" },
+  { id: "grok-4.6", family: "grok" },
+  { id: "grok-4.5", family: "grok" },
+  { id: "composer-2.5", family: "composer" },
   { id: "grok-4.7", family: "grok" },
-  { id: "muse-wonder-1.0", family: "muse" },
 ];
 
 const MODEL_PATTERNS = [
@@ -69,7 +66,7 @@ function extractAgentIds(text) {
 }
 
 /**
- * Pick a reviewer model that did not write the change.
+ * Pick a first-party reviewer model that did not write the change.
  *
  * @param {object} input
  * @param {string[]} [input.authorModelIds]
@@ -93,25 +90,16 @@ function selectReviewerModel(input = {}) {
     return true;
   });
 
-  const differentFamily = pool.find((candidate) => !authorFamilies.includes(candidate.family));
-  if (differentFamily) {
+  const reviewer = pool[0];
+  if (reviewer) {
+    const authorLabel = authorModelIds.join(", ") || authorFamilies.join(", ");
     return {
-      reviewer: differentFamily,
+      reviewer,
       authorModelIds,
       authorFamilies,
-      reason: authorFamilies.length
-        ? `Author family ${authorFamilies.join(", ")}; reviewing with ${differentFamily.id}`
-        : `Author model unknown; reviewing with ${differentFamily.id}`,
-    };
-  }
-
-  const differentModel = pool[0];
-  if (differentModel) {
-    return {
-      reviewer: differentModel,
-      authorModelIds,
-      authorFamilies,
-      reason: `No unused family left; reviewing with different model ${differentModel.id}`,
+      reason: authorLabel
+        ? `Author model ${authorLabel}; reviewing with ${reviewer.id}`
+        : `Author model unknown; reviewing with ${reviewer.id}`,
     };
   }
 

@@ -13,6 +13,7 @@ const {
 describe("familyOf", () => {
   it("maps known model ids to families", () => {
     assert.equal(familyOf("grok-4.7"), "grok");
+    assert.equal(familyOf("grok-4.6"), "grok");
     assert.equal(familyOf("claude-opus-5-6"), "claude");
     assert.equal(familyOf("gpt-6.3-astra"), "openai");
     assert.equal(familyOf("composer-2.5"), "composer");
@@ -37,43 +38,46 @@ describe("extractors", () => {
 });
 
 describe("selectReviewerModel", () => {
-  it("reviews Grok-authored code with a non-Grok model", () => {
+  it("reviews Grok 4.7 code with older Grok 4.6", () => {
     const result = selectReviewerModel({ authorModelIds: ["grok-4.7"] });
-    assert.equal(result.reviewer.family === "grok", false);
-    assert.notEqual(result.reviewer.id, "grok-4.7");
+    assert.equal(result.reviewer.id, "grok-4.6");
   });
 
-  it("reviews Claude-authored code with a non-Claude model", () => {
+  it("reviews Grok 4.6 code with older Grok 4.5", () => {
+    const result = selectReviewerModel({ authorModelIds: ["grok-4.6"] });
+    assert.equal(result.reviewer.id, "grok-4.5");
+  });
+
+  it("reviews Grok 4.5 code with a different Grok model", () => {
+    const result = selectReviewerModel({ authorModelIds: ["grok-4.5"] });
+    assert.equal(result.reviewer.id, "grok-4.6");
+  });
+
+  it("reviews Claude-authored code with Grok 4.6", () => {
     const result = selectReviewerModel({
       authorModelIds: ["claude-opus-5-6"],
     });
-    assert.notEqual(result.reviewer.family, "claude");
-    assert.notEqual(result.reviewer.id, "claude-opus-5-6");
+    assert.equal(result.reviewer.id, "grok-4.6");
   });
 
-  it("reviews GPT-authored code with a non-OpenAI model", () => {
-    const result = selectReviewerModel({ authorModelIds: ["gpt-6.3-astra"] });
-    assert.notEqual(result.reviewer.family, "openai");
-  });
-
-  it("skips every family that contributed to the change", () => {
+  it("skips every Grok version that wrote the change", () => {
     const result = selectReviewerModel({
-      authorModelIds: ["grok-4.7", "claude-sonnet-5-6"],
+      authorModelIds: ["grok-4.7", "grok-4.6"],
     });
-    assert.equal(["grok", "claude"].includes(result.reviewer.family), false);
+    assert.equal(result.reviewer.id, "grok-4.5");
   });
 
-  it("uses Claude Opus when the author model is unknown", () => {
+  it("uses Grok 4.6 when the author model is unknown", () => {
     const result = selectReviewerModel({});
-    assert.equal(result.reviewer.id, "claude-opus-5-6");
+    assert.equal(result.reviewer.id, "grok-4.6");
   });
 
   it("honors the models the API key can actually launch", () => {
     const result = selectReviewerModel({
       authorModelIds: ["grok-4.7"],
-      availableModelIds: ["grok-4.7", "gpt-6.3-astra"],
+      availableModelIds: ["grok-4.7", "grok-4.5"],
     });
-    assert.equal(result.reviewer.id, "gpt-6.3-astra");
+    assert.equal(result.reviewer.id, "grok-4.5");
   });
 
   it("throws when every available model wrote the change", () => {
