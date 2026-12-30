@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handOverNewMail } from "../bot/lib/new-mail.js";
 
-function harness(calendarConnected = true) {
+function harness(calendarConnected = true, reply?: Record<string, unknown>) {
   const store = new Map<string, unknown>();
   const inbox = [{ id: "a", subject: "SMS appointment" }];
   const runs: string[] = [];
@@ -21,6 +21,7 @@ function harness(calendarConnected = true) {
             : [],
       callTool: async () => ({
         content: [{ type: "text", text: JSON.stringify({ messages: inbox }) }],
+        ...reply,
       }),
     },
   };
@@ -44,4 +45,21 @@ test("keeps mail unseen until the calendar is connected", async () => {
   await assert.rejects(scan(), /create_event/);
   assert.equal(runs.length, 0);
   assert.equal(store.size, 0);
+});
+
+test("reads messages from structuredContent when there is no text", async () => {
+  const { scan, runs } = harness(true, {
+    content: [],
+    structuredContent: { messages: [{ id: "s" }] },
+  });
+  assert.equal(await scan(), 1);
+  assert.match(runs[0], /"id":"s"/);
+});
+
+test("an unexpected format fails instead of looking like an empty inbox", async () => {
+  for (const content of [[], [{ type: "text", text: '{"results":[]}' }]]) {
+    const { scan, store } = harness(true, { content });
+    await assert.rejects(scan(), /unexpected format/);
+    assert.equal(store.size, 0);
+  }
 });

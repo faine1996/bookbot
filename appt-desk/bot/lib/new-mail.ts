@@ -1,5 +1,5 @@
 import { JERUSALEM_TIME_ZONE } from "./jerusalem.js";
-import { mcpText, resolveToolName } from "./mcp.js";
+import { mcpText, parseMcpJson, resolveToolName } from "./mcp.js";
 
 export const MAIL_QUERY =
   "in:inbox newer_than:2d -category:promotions -category:social -category:forums";
@@ -10,6 +10,7 @@ const SEEN_LIMIT = 500;
 type McpResult = {
   content: Array<{ type: string; text?: string; [key: string]: unknown }>;
   isError?: boolean;
+  structuredContent?: unknown;
 };
 
 type Host = {
@@ -28,6 +29,15 @@ type Host = {
   };
 };
 
+/** Throws on an unknown format, because treating it as an empty inbox would hide lost mail. */
+function readMessages(payload: unknown): Array<{ id: string }> {
+  const messages = (payload as { messages?: unknown } | null)?.messages;
+  if (!Array.isArray(messages) || messages.some((message) => typeof message?.id !== "string")) {
+    throw new Error("Gmail search returned an unexpected format.");
+  }
+  return messages;
+}
+
 /**
  * Starts an agent run only when unseen mail exists, so a quiet inbox costs nothing.
  * Returns the number of messages handed over.
@@ -45,12 +55,11 @@ export async function handOverNewMail(
     query: MAIL_QUERY,
     maxResults: 25,
   });
-  const text = mcpText(result);
   if (result.isError) {
-    throw new Error(`Gmail search failed: ${text || "no detail"}`);
+    throw new Error(`Gmail search failed: ${mcpText(result) || "no detail"}`);
   }
 
-  const { messages = [] } = JSON.parse(text) as { messages?: Array<{ id: string }> };
+  const messages = readMessages(parseMcpJson(result));
   const seen = ((await host.kv.get(SEEN_KEY)) as string[] | undefined) ?? [];
   const fresh = messages.filter(({ id }) => !seen.includes(id));
   if (fresh.length === 0) {
