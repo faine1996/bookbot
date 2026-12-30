@@ -3,7 +3,15 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { isPersonalRepo } = require("./scan");
-const { commentHasReviewedSha, reviewSkipReason, reviewedShaMarker } = require("./review");
+const {
+  COMMENT_MARKER,
+  commentHasRecentReviewStart,
+  commentHasReviewedSha,
+  isTrustedHookComment,
+  reviewSkipReason,
+  reviewedShaMarker,
+  reviewStartedShaMarker,
+} = require("./review");
 
 function pull(overrides = {}) {
   return {
@@ -46,10 +54,45 @@ describe("reviewSkipReason", () => {
 });
 
 describe("reviewed sha", () => {
-  it("recognizes a comment that already reviewed this commit", () => {
-    const body = `${reviewedShaMarker("abc123")}\nIndependent review`;
+  it("recognizes a hook comment that already reviewed this commit", () => {
+    const body = `${COMMENT_MARKER}\n${reviewedShaMarker("abc123")}\nIndependent review`;
     assert.equal(commentHasReviewedSha(body, "abc123"), true);
     assert.equal(commentHasReviewedSha(body, "def456"), false);
+  });
+
+  it("ignores a sha marker that is not on the hook comment", () => {
+    assert.equal(commentHasReviewedSha(reviewedShaMarker("abc123"), "abc123"), false);
+  });
+
+  it("trusts only the hook comment from the review account", () => {
+    const authors = new Set(["faine1996", "github-actions[bot]"]);
+    assert.equal(
+      isTrustedHookComment(
+        { body: `${COMMENT_MARKER}\nreview`, user: { login: "faine1996" } },
+        authors,
+      ),
+      true,
+    );
+    assert.equal(
+      isTrustedHookComment(
+        { body: `${COMMENT_MARKER}\n${reviewedShaMarker("abc123")}`, user: { login: "someone-else" } },
+        authors,
+      ),
+      false,
+    );
+  });
+
+  it("treats a recent start marker as in progress and an old one as unfinished", () => {
+    const comment = {
+      body: `${COMMENT_MARKER}\n${reviewStartedShaMarker("abc123")}`,
+      updated_at: "2026-12-30T12:30:00Z",
+    };
+    const now = Date.parse("2026-12-30T13:00:00Z");
+    assert.equal(commentHasRecentReviewStart(comment, "abc123", now), true);
+    assert.equal(
+      commentHasRecentReviewStart(comment, "abc123", Date.parse("2026-12-30T14:00:00Z")),
+      false,
+    );
   });
 });
 

@@ -345,8 +345,47 @@ function reviewedShaMarker(sha) {
   return `<!-- reviewed-sha: ${sha} -->`;
 }
 
+function reviewStartedShaMarker(sha) {
+  return `<!-- review-started-sha: ${sha} -->`;
+}
+
 function commentHasReviewedSha(body, sha) {
-  return Boolean(body && sha && body.includes(reviewedShaMarker(sha)));
+  return Boolean(
+    body &&
+      sha &&
+      body.includes(COMMENT_MARKER) &&
+      body.includes(reviewedShaMarker(sha)),
+  );
+}
+
+function commentHasRecentReviewStart(comment, sha, now = Date.now()) {
+  if (!comment || !comment.body || !sha) return false;
+  if (!comment.body.includes(COMMENT_MARKER)) return false;
+  if (!comment.body.includes(reviewStartedShaMarker(sha))) return false;
+  const updated = Date.parse(comment.updated_at || comment.created_at || "");
+  if (!Number.isFinite(updated)) return false;
+  return now - updated < 60 * 60 * 1000;
+}
+
+async function trustedCommentAuthors() {
+  const authors = new Set(["github-actions[bot]", PERSONAL_OWNER]);
+  try {
+    const me = await github("/user");
+    if (me && me.login) authors.add(me.login);
+  } catch (error) {
+    console.warn(`Could not read the review token user: ${error.message}`);
+  }
+  return authors;
+}
+
+function isTrustedHookComment(comment, authors) {
+  return Boolean(
+    comment &&
+      comment.body &&
+      comment.body.includes(COMMENT_MARKER) &&
+      comment.user &&
+      authors.has(comment.user.login),
+  );
 }
 
 function reviewSkipReason(pr, repo) {
@@ -361,13 +400,14 @@ function reviewSkipReason(pr, repo) {
   return "";
 }
 
-async function upsertComment(repo, issueNumber, body, sha) {
+async function upsertComment(repo, issueNumber, body, sha, startedSha) {
   const comments = await paginate(`/repos/${repo}/issues/${issueNumber}/comments`);
-  const existing = comments.find(
-    (comment) => comment.body && comment.body.includes(COMMENT_MARKER),
-  );
-  const marker = sha ? `${COMMENT_MARKER}\n${reviewedShaMarker(sha)}` : COMMENT_MARKER;
-  const payload = { body: clipComment(redactSecrets(`${marker}\n${body}`)) };
+  const authors = await trustedCommentAuthors();
+  const existing = comments.find((comment) => isTrustedHookComment(comment, authors));
+  const markers = [COMMENT_MARKER];
+  if (sha) markers.push(reviewedShaMarker(sha));
+  if (startedSha) markers.push(reviewStartedShaMarker(startedSha));
+  const payload = { body: clipComment(redactSecrets(`${markers.join("\n")}\n${body}`)) };
   if (existing) {
     await github(`/repos/${repo}/issues/comments/${existing.id}`, {
       method: "PATCH",
@@ -716,6 +756,7 @@ async function main() {
     ]
       .filter(Boolean)
       .join("\n"),
+    null,
     headSha,
   );
 
@@ -755,5 +796,9 @@ module.exports = {
   canReviewOnRunner,
   reviewSkipReason,
   commentHasReviewedSha,
+  commentHasRecentReviewStart,
+  isTrustedHookComment,
   reviewedShaMarker,
+  reviewStartedShaMarker,
+  COMMENT_MARKER,
 };
