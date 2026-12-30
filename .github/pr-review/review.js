@@ -173,7 +173,7 @@ function collectText(pr, commits) {
 }
 
 const AUTHORSHIP_RE =
-  /(?:written|authored|generated|created|implemented)\s+(?:with|by|using)\s+((?:grok|composer|claude|gemini|muse|gpt)(?:[-\s][\w.]+)?)/gi;
+  /(?:written|wrote|authored|generated|created|implemented)(?:\s+\w+){0,3}\s+(?:with|by|using)\s+((?:grok|composer|claude|gemini|muse|gpt)(?:[-\s][\w.]+)?)/gi;
 const FAMILY_AUTHOR_RE =
   /\b(grok|composer|claude|gemini|muse|gpt)[- ]authored\b/gi;
 
@@ -696,7 +696,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((error) => {
-    console.error(error.message || error);
+    console.error(redactSecrets(error.message || error));
     process.exit(1);
   });
 }

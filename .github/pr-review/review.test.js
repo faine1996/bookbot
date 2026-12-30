@@ -91,6 +91,18 @@ describe("collectAuthorText", () => {
     assert.doesNotMatch(text, /Composer 2.5/);
   });
 
+  it("reads Wrote this with as the author model", () => {
+    const text = collectAuthorText(
+      {
+        title: "Add login",
+        body: "Wrote this with grok-4.6.",
+        head: { ref: "login" },
+      },
+      [],
+    );
+    assert.match(text, /grok-4\.6/);
+  });
+
   it("does not treat reviewer names in commit messages as the author", () => {
     const text = collectAuthorText(
       {
