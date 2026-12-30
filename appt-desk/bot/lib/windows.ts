@@ -20,7 +20,8 @@ export type TimedWindow = {
 export type AppointmentWindows = {
   timeZone: "Asia/Jerusalem";
   appointmentStart: string;
-  busyBlock: TimedWindow;
+  before: TimedWindow;
+  appointment: TimedWindow;
   eveningBefore: TimedWindow;
   weekendBefore: TimedWindow;
 };
@@ -31,42 +32,26 @@ function weekendSaturdayBefore(date: string): string {
   return addJerusalemDays(date, -daysBack);
 }
 
+function reminderWindow(start: Date): TimedWindow {
+  return {
+    start: formatJerusalemRfc3339(start),
+    end: formatJerusalemRfc3339(addMinutes(start, 15)),
+  };
+}
+
 export function planAppointmentWindows(
   input: AppointmentWindowInput,
 ): AppointmentWindows {
   const start = jerusalemLocalToUtc(input.date, input.time);
-  const duration = input.durationMinutes && input.durationMinutes > 0
-    ? input.durationMinutes
-    : 60;
-  const busyStart = addMinutes(start, -90);
-  const minimumEnd = addMinutes(start, 60);
-  const durationEnd = addMinutes(start, duration);
-  const busyEnd = durationEnd.getTime() > minimumEnd.getTime()
-    ? durationEnd
-    : minimumEnd;
-
   const eveningDate = addJerusalemDays(input.date, -1);
-  const eveningStart = jerusalemLocalToUtc(eveningDate, "20:00");
-  const eveningEnd = jerusalemLocalToUtc(eveningDate, "20:15");
-
   const weekendDate = weekendSaturdayBefore(input.date);
-  const weekendStart = jerusalemLocalToUtc(weekendDate, "20:00");
-  const weekendEnd = jerusalemLocalToUtc(weekendDate, "20:15");
 
   return {
     timeZone: "Asia/Jerusalem",
     appointmentStart: formatJerusalemRfc3339(start),
-    busyBlock: {
-      start: formatJerusalemRfc3339(busyStart),
-      end: formatJerusalemRfc3339(busyEnd),
-    },
-    eveningBefore: {
-      start: formatJerusalemRfc3339(eveningStart),
-      end: formatJerusalemRfc3339(eveningEnd),
-    },
-    weekendBefore: {
-      start: formatJerusalemRfc3339(weekendStart),
-      end: formatJerusalemRfc3339(weekendEnd),
-    },
+    before: reminderWindow(addMinutes(start, -90)),
+    appointment: reminderWindow(start),
+    eveningBefore: reminderWindow(jerusalemLocalToUtc(eveningDate, "20:00")),
+    weekendBefore: reminderWindow(jerusalemLocalToUtc(weekendDate, "20:00")),
   };
 }

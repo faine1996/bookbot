@@ -4,7 +4,7 @@ import { planAppointmentWindows } from "../lib/windows.js";
 
 export default defineTool({
   description:
-    "Compute the Asia/Jerusalem calendar windows for an appointment: busy block from 90 minutes before start through at least 60 minutes after start, the evening-before reminder, and the weekend-before reminder. Does not write the calendar.",
+    "Compute the Asia/Jerusalem reminder times for an appointment: 90 minutes before, at the start, the evening before, and the weekend before. Does not write the calendar.",
   effect: "read",
   inputSchema: z.object({
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

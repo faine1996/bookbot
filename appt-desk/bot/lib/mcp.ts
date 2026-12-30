@@ -40,7 +40,8 @@ export async function resolveToolName(
     if (exact) {
       return exact;
     }
-    const suffix = names.find((name) => name.endsWith(`/${candidate}`) || name.endsWith(`__${candidate}`) || name.endsWith(`.${candidate}`));
+    // Account connectors can prefix the tool with the server name, as in `Gmail-search_emails`.
+    const suffix = names.find((name) => new RegExp(`(?:[-/.]|__)${candidate}$`).test(name));
     if (suffix) {
       return suffix;
     }
