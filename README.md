@@ -13,7 +13,7 @@ The hook reads the author model from the pull request text, commit messages, and
 
 ### One-time setup
 
-1. Create an API key in the Grok Build dashboard under **API Keys**.
+1. Create an API key in the Grok dashboard under **API Keys**. Set **Type** to **Grok Build**. A **Grok API** key cannot launch the review agent.
 2. Add it as a repository Actions secret named `CURSOR_API_KEY`:
    [github.com/faine1996/bookbot/settings/secrets/actions](https://github.com/faine1996/bookbot/settings/secrets/actions)
 3. Open a pull request, or re-run the **PR review** workflow.

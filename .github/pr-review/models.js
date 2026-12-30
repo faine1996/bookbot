@@ -72,6 +72,7 @@ function extractAgentIds(text) {
  * @param {string[]} [input.authorModelIds]
  * @param {string[]} [input.authorFamilies]
  * @param {string[]} [input.availableModelIds] IDs returned by GET /v1/models
+ * @param {string[]} [input.excludeModelIds] Reviewer IDs already rejected by the API
  */
 function selectReviewerModel(input = {}) {
   const authorModelIds = unique((input.authorModelIds || []).map((id) => String(id).toLowerCase()));
@@ -80,13 +81,18 @@ function selectReviewerModel(input = {}) {
     ...authorModelIds.map(familyOf),
   ]).filter((family) => family && family !== "unknown");
 
-  const available = input.availableModelIds
-    ? new Set(input.availableModelIds.map((id) => String(id).toLowerCase()))
-    : null;
+  const availableIds = (input.availableModelIds || [])
+    .map((id) => String(id).toLowerCase())
+    .filter(Boolean);
+  const available = availableIds.length > 0 ? new Set(availableIds) : null;
+  const excluded = new Set(
+    (input.excludeModelIds || []).map((id) => String(id).toLowerCase()),
+  );
 
   const pool = REVIEWER_POOL.filter((candidate) => {
     if (available && !available.has(candidate.id)) return false;
     if (authorModelIds.includes(candidate.id)) return false;
+    if (excluded.has(candidate.id)) return false;
     return true;
   });
 

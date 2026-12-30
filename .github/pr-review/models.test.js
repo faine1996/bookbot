@@ -90,4 +90,20 @@ describe("selectReviewerModel", () => {
       /No reviewer model is available/,
     );
   });
+
+  it("skips a reviewer the API already rejected", () => {
+    const result = selectReviewerModel({
+      authorModelIds: ["grok-4.7"],
+      excludeModelIds: ["grok-4.6"],
+    });
+    assert.equal(result.reviewer.id, "grok-4.5");
+  });
+
+  it("ignores an empty available-model list", () => {
+    const result = selectReviewerModel({
+      authorModelIds: ["grok-4.7"],
+      availableModelIds: [],
+    });
+    assert.equal(result.reviewer.id, "grok-4.6");
+  });
 });

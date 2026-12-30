@@ -10,6 +10,7 @@ const {
 
 const COMMENT_MARKER = "<!-- pr-review-hook -->";
 const CURSOR_API = process.env.CURSOR_API_BASE || "https://api.cursor.com";
+const FETCH_ATTEMPTS = 3;
 
 function required(name) {
   const value = process.env[name];
@@ -17,6 +18,10 @@ function required(name) {
     throw new Error(`${name} is required`);
   }
   return value;
+}
+
+function apiKey() {
+  return required("CURSOR_API_KEY").trim().replace(/^['"]|['"]$/g, "");
 }
 
 function githubHeaders() {
@@ -29,12 +34,53 @@ function githubHeaders() {
 }
 
 function cursorHeaders() {
-  const key = required("CURSOR_API_KEY");
+  const key = apiKey();
   return {
     Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}`,
     "Content-Type": "application/json",
     Accept: "application/json",
   };
+}
+
+function describeUnknown(value) {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    return value.map(describeUnknown).filter(Boolean).join("; ");
+  }
+  if (typeof value === "object") {
+    if (typeof value.message === "string" && value.message) {
+      const code = typeof value.code === "string" ? value.code : "";
+      return code && code !== "error" ? `${code}: ${value.message}` : value.message;
+    }
+    if (typeof value.error === "string" && value.error) return value.error;
+    if (value.error && typeof value.error === "object") return describeUnknown(value.error);
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return "unreadable error body";
+    }
+  }
+  return String(value);
+}
+
+function formatApiError(status, body, statusText) {
+  const detail = describeUnknown(body) || statusText || "request failed";
+  return status ? `${status} ${detail}` : detail;
+}
+
+function describeFetchError(error) {
+  const cause = error && error.cause;
+  const detail =
+    (cause && (cause.code || cause.message)) ||
+    (error && error.message) ||
+    String(error);
+  return String(detail);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function readJson(response) {
@@ -47,29 +93,51 @@ async function readJson(response) {
   }
 }
 
+async function fetchWithRetry(url, options) {
+  let lastError;
+  for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt += 1) {
+    try {
+      return await fetch(url, options);
+    } catch (error) {
+      lastError = error;
+      if (attempt === FETCH_ATTEMPTS) break;
+      await sleep(attempt * 1000);
+    }
+  }
+  throw new Error(`fetch failed: ${describeFetchError(lastError)}`);
+}
+
 async function github(path, options = {}) {
-  const response = await fetch(`https://api.github.com${path}`, {
+  const response = await fetchWithRetry(`https://api.github.com${path}`, {
     ...options,
     headers: { ...githubHeaders(), ...(options.headers || {}) },
   });
   const body = await readJson(response);
   if (!response.ok) {
-    const message = body && body.message ? body.message : response.statusText;
-    throw new Error(`GitHub ${options.method || "GET"} ${path} failed: ${message}`);
+    throw new Error(
+      `GitHub ${options.method || "GET"} ${path} failed: ${formatApiError(response.status, body, response.statusText)}`,
+    );
   }
   return body;
 }
 
 async function cursor(path, options = {}) {
-  const response = await fetch(`${CURSOR_API}${path}`, {
+  const response = await fetchWithRetry(`${CURSOR_API}${path}`, {
     ...options,
     headers: { ...cursorHeaders(), ...(options.headers || {}) },
   });
   const body = await readJson(response);
   if (!response.ok) {
-    const message =
-      (body && (body.message || body.error || body.raw)) || response.statusText;
-    throw new Error(`Cursor ${options.method || "GET"} ${path} failed: ${message}`);
+    const error = new Error(
+      `Cursor ${options.method || "GET"} ${path} failed: ${formatApiError(response.status, body, response.statusText)}`,
+    );
+    error.status = response.status;
+    error.body = body;
+    error.code =
+      (body && body.error && body.error.code) ||
+      (body && body.code) ||
+      null;
+    throw error;
   }
   return body;
 }
@@ -132,14 +200,28 @@ async function lookupAgentModels(agentIds) {
   return modelIds;
 }
 
+function modelIdsFromList(payload) {
+  const items = (payload && (payload.items || payload.models || payload.data)) || [];
+  const ids = [];
+  for (const item of items) {
+    if (!item) continue;
+    if (typeof item === "string") {
+      ids.push(item.toLowerCase());
+      continue;
+    }
+    if (item.id) ids.push(String(item.id).toLowerCase());
+    for (const alias of item.aliases || []) {
+      if (alias) ids.push(String(alias).toLowerCase());
+    }
+  }
+  return [...new Set(ids)];
+}
+
 async function listAvailableModels() {
   try {
     const payload = await cursor("/v1/models");
-    const items = (payload && payload.items) || [];
-    return items
-      .map((item) => item && item.id)
-      .filter(Boolean)
-      .map((id) => String(id).toLowerCase());
+    const ids = modelIdsFromList(payload);
+    return ids.length > 0 ? ids : null;
   } catch (error) {
     console.warn(`Could not list models: ${error.message}`);
     return null;
@@ -216,6 +298,31 @@ async function launchReviewer({ pr, repoUrl, selection, prompt }) {
   });
 }
 
+function isInvalidModelError(error) {
+  const code = String(error && error.code ? error.code : "").toLowerCase();
+  const message = String(error && error.message ? error.message : "").toLowerCase();
+  return (
+    code === "invalid_model" ||
+    message.includes("invalid_model") ||
+    /invalid model|unknown model|model .* not (found|available|supported)/.test(message)
+  );
+}
+
+function setupHint(error) {
+  const code = String(error && error.code ? error.code : "").toLowerCase();
+  const message = String(error && error.message ? error.message : "").toLowerCase();
+  if (message.includes("invalid user api key") || code === "unauthorized" || code === "api_key_not_found") {
+    return "Create a **Grok Build** key in the dashboard under API Keys, not a Grok API key, then update the `CURSOR_API_KEY` secret.";
+  }
+  if (code === "integration_not_connected" || code === "repository_access") {
+    return "Connect this GitHub repository to Grok Build so the review agent can open the pull request.";
+  }
+  if (code === "plan_required" || code === "feature_unavailable") {
+    return "This Grok Build account needs Cloud Agent access before the review hook can launch a reviewer.";
+  }
+  return "";
+}
+
 async function main() {
   const repo = required("GITHUB_REPOSITORY");
   const prNumber = Number(required("PR_NUMBER"));
@@ -226,7 +333,7 @@ async function main() {
       "## Independent PR review skipped",
       "",
       "This repository's review hook needs a `CURSOR_API_KEY` Actions secret.",
-      "Create a key in the Grok Build dashboard under API Keys, then add it at",
+      "Create a **Grok Build** key in the dashboard under API Keys, then add it at",
       `https://github.com/${repo}/settings/secrets/actions.`,
       "",
       "After the secret is in place, re-run the **PR review** workflow or push a new commit.",
@@ -251,19 +358,58 @@ async function main() {
     ...authorModelIds.map(familyOf),
   ];
   const availableModelIds = await listAvailableModels();
-  const selection = selectReviewerModel({
-    authorModelIds,
-    authorFamilies,
-    availableModelIds: availableModelIds || undefined,
-  });
+  const rejectedModelIds = [];
 
-  const prompt = reviewPrompt({
-    pr,
-    selection,
-    baseRef: pr.base.ref,
-    headRef: pr.head.ref,
-  });
-  const launched = await launchReviewer({ pr, repoUrl, selection, prompt });
+  let launched;
+  let selection;
+  let lastError;
+  try {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      selection = selectReviewerModel({
+        authorModelIds,
+        authorFamilies,
+        availableModelIds: availableModelIds || undefined,
+        excludeModelIds: rejectedModelIds,
+      });
+      const prompt = reviewPrompt({
+        pr,
+        selection,
+        baseRef: pr.base.ref,
+        headRef: pr.head.ref,
+      });
+      try {
+        launched = await launchReviewer({ pr, repoUrl, selection, prompt });
+        lastError = null;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (!isInvalidModelError(error)) break;
+        rejectedModelIds.push(selection.reviewer.id);
+        console.warn(`Reviewer model ${selection.reviewer.id} was rejected: ${error.message}`);
+      }
+    }
+  } catch (error) {
+    lastError = error;
+  }
+
+  if (!launched) {
+    const hint = setupHint(lastError);
+    await upsertComment(
+      repo,
+      prNumber,
+      [
+        "## Independent PR review failed",
+        "",
+        lastError ? lastError.message : "The review agent could not be launched.",
+        hint ? "" : null,
+        hint || null,
+      ]
+        .filter((line) => line !== null)
+        .join("\n"),
+    );
+    throw lastError || new Error("The review agent could not be launched.");
+  }
+
   const agent = launched.agent || launched;
   const agentUrl = agent.url || (agent.id ? `https://cursor.com/agents/${agent.id}` : "");
 
@@ -304,7 +450,17 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  console.error(error.message || error);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error.message || error);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  describeUnknown,
+  formatApiError,
+  modelIdsFromList,
+  isInvalidModelError,
+  setupHint,
+};

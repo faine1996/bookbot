@@ -35,7 +35,7 @@ jobs:
           node-version: "22"
 
       - name: Test model selection
-        run: node --test .github/pr-review/models.test.js
+        run: node --test .github/pr-review/models.test.js .github/pr-review/review.test.js
 
       - name: Launch independent reviewer
         env:
