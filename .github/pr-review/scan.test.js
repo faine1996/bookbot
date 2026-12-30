@@ -7,6 +7,7 @@ const {
   COMMENT_MARKER,
   commentHasRecentReviewStart,
   commentHasReviewedSha,
+  reviewHasFindings,
   isTrustedHookComment,
   reviewSkipReason,
   reviewedShaMarker,
@@ -93,6 +94,24 @@ describe("reviewed sha", () => {
       commentHasRecentReviewStart(comment, "abc123", Date.parse("2026-12-30T14:00:00Z")),
       false,
     );
+  });
+
+  it("treats a started review as finished once the reviewer posts findings", () => {
+    const authors = new Set(["github-actions[bot]"]);
+    const comments = [
+      {
+        body: `${COMMENT_MARKER}\n${reviewStartedShaMarker("abc123")}\n## Independent PR review started`,
+        user: { login: "github-actions[bot]" },
+        created_at: "2026-12-30T12:00:00Z",
+      },
+      {
+        body: "Independent review by grok-4.6.\n\nNo obvious logic flaw.",
+        user: { login: "cursor[bot]" },
+        created_at: "2026-12-30T12:05:00Z",
+      },
+    ];
+    assert.equal(reviewHasFindings(comments, "abc123", authors), true);
+    assert.equal(reviewHasFindings(comments.slice(0, 1), "abc123", authors), false);
   });
 });
 

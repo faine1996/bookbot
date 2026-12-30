@@ -7,6 +7,7 @@ const { spawnSync } = require("node:child_process");
 const {
   commentHasRecentReviewStart,
   commentHasReviewedSha,
+  reviewHasFindings,
   isTrustedHookComment,
   redactSecrets,
   reviewSkipReason,
@@ -106,6 +107,7 @@ async function trustedAuthors() {
 
 async function alreadyReviewed(repo, prNumber, sha, authors) {
   const comments = await paginate(`/repos/${repo}/issues/${prNumber}/comments`);
+  if (reviewHasFindings(comments, sha, authors)) return true;
   return comments.some((comment) => {
     if (!isTrustedHookComment(comment, authors)) return false;
     return commentHasReviewedSha(comment.body, sha) || commentHasRecentReviewStart(comment, sha);

@@ -367,15 +367,29 @@ function commentHasRecentReviewStart(comment, sha, now = Date.now()) {
   return now - updated < 60 * 60 * 1000;
 }
 
-async function trustedCommentAuthors() {
-  const authors = new Set(["github-actions[bot]", PERSONAL_OWNER]);
+async function currentCommentLogin() {
   try {
     const me = await github("/user");
-    if (me && me.login) authors.add(me.login);
+    if (me && me.login) return me.login;
   } catch (error) {
     console.warn(`Could not read the review token user: ${error.message}`);
   }
-  return authors;
+  return "github-actions[bot]";
+}
+
+function reviewHasFindings(comments, sha, authors) {
+  const started = comments.find(
+    (comment) =>
+      isTrustedHookComment(comment, authors) &&
+      comment.body.includes(reviewStartedShaMarker(sha)),
+  );
+  if (!started) return false;
+  const startedAt = Date.parse(started.created_at || started.updated_at || "");
+  return comments.some((comment) => {
+    if (!comment || !comment.body || !comment.body.includes("Independent review by")) return false;
+    const created = Date.parse(comment.created_at || "");
+    return Number.isFinite(startedAt) && Number.isFinite(created) && created >= startedAt;
+  });
 }
 
 function isTrustedHookComment(comment, authors) {
@@ -402,8 +416,8 @@ function reviewSkipReason(pr, repo) {
 
 async function upsertComment(repo, issueNumber, body, sha, startedSha) {
   const comments = await paginate(`/repos/${repo}/issues/${issueNumber}/comments`);
-  const authors = await trustedCommentAuthors();
-  const existing = comments.find((comment) => isTrustedHookComment(comment, authors));
+  const login = await currentCommentLogin();
+  const existing = comments.find((comment) => isTrustedHookComment(comment, new Set([login])));
   const markers = [COMMENT_MARKER];
   if (sha) markers.push(reviewedShaMarker(sha));
   if (startedSha) markers.push(reviewStartedShaMarker(startedSha));
@@ -797,6 +811,7 @@ module.exports = {
   reviewSkipReason,
   commentHasReviewedSha,
   commentHasRecentReviewStart,
+  reviewHasFindings,
   isTrustedHookComment,
   reviewedShaMarker,
   reviewStartedShaMarker,
