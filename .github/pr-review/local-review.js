@@ -73,7 +73,7 @@ function main() {
     throw new Error(`CLI review crashed with ${child.signal}.`);
   }
   if (child.status !== 0) {
-    throw new Error(`CLI review failed: ${stderr || stdout || `exit ${child.status}`}`);
+    throw new Error(`CLI review failed: ${redact(stderr || stdout || `exit ${child.status}`)}`);
   }
   if (!stdout) {
     throw new Error("CLI review finished without any review text.");
@@ -84,6 +84,6 @@ function main() {
 try {
   main();
 } catch (error) {
-  console.error(error && error.message ? error.message : error);
+  console.error(redact(error && error.message ? error.message : error));
   process.exit(1);
 }

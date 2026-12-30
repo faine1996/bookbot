@@ -91,6 +91,26 @@ describe("collectAuthorText", () => {
     assert.doesNotMatch(text, /Composer 2.5/);
   });
 
+  it("prefers the pull request author over a later commit that names another model", () => {
+    const text = collectAuthorText(
+      {
+        title: "Add a pull request review hook",
+        body: "Code written with Grok 4.7 is reviewed by Grok 4.6.",
+        head: { ref: "cursor/pr-review-hook" },
+      },
+      [
+        {
+          commit: {
+            message:
+              "Detect Wrote this with as the author model\nA pull request that says it was written with Grok 4.6 was reviewed by Grok 4.6.",
+          },
+        },
+      ],
+    );
+    assert.match(text, /Grok 4\.7/);
+    assert.doesNotMatch(text, /Grok 4\.6/);
+  });
+
   it("reads Wrote this with as the author model", () => {
     const text = collectAuthorText(
       {

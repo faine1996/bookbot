@@ -188,13 +188,15 @@ function authorshipMentions(text) {
 }
 
 function collectAuthorText(pr, commits) {
-  const sources = [
+  const fromPullRequest = [
     pr && pr.title,
     pr && pr.body,
     pr && pr.head && pr.head.ref,
-    ...(commits || []).map((commit) => commit.commit && commit.commit.message),
-  ];
-  return sources.flatMap((source) => authorshipMentions(source)).join("\n");
+  ].flatMap((source) => authorshipMentions(source));
+  if (fromPullRequest.length > 0) return fromPullRequest.join("\n");
+  return (commits || [])
+    .flatMap((commit) => authorshipMentions(commit.commit && commit.commit.message))
+    .join("\n");
 }
 
 function secretValues() {
@@ -578,7 +580,16 @@ async function main() {
 
   if (!launched && selection && canReviewOnRunner(lastError)) {
     console.error(`Cloud Agent launch failed: ${lastError.message}`);
+    let runnerError;
     try {
+      if (rejectedModelIds.some((id) => id === selection.reviewer.id)) {
+        selection = selectReviewerModel({
+          authorModelIds,
+          authorFamilies,
+          availableModelIds: availableModelIds || undefined,
+          excludeModelIds: rejectedModelIds,
+        });
+      }
       const diff = await githubDiff(repo, prNumber);
       const localPrompt = [
         reviewPrompt({
@@ -632,8 +643,10 @@ async function main() {
       );
       return;
     } catch (error) {
+      runnerError = error;
       console.error(`Runner review failed: ${redactSecrets(error.message || error)}`);
     }
+    if (runnerError) lastError = runnerError;
   }
 
   if (!launched) {
