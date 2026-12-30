@@ -48,9 +48,13 @@ function unique(values) {
 }
 
 function modelIsAvailable(candidateId, availableIds) {
-  return availableIds.some(
-    (id) => id === candidateId || id.startsWith(`${candidateId}-`) || id.startsWith(`${candidateId}[`),
-  );
+  return availableIds.some((id) => sameModel(id, candidateId));
+}
+
+function sameModel(modelId, candidateId) {
+  const id = String(modelId || "").toLowerCase();
+  const candidate = String(candidateId || "").toLowerCase();
+  return id === candidate || id.startsWith(`${candidate}-`) || id.startsWith(`${candidate}[`);
 }
 
 function isVersionedModelId(modelId) {
@@ -116,7 +120,7 @@ function selectReviewerModel(input = {}) {
 
   const pool = REVIEWER_POOL.filter((candidate) => {
     if (available && !modelIsAvailable(candidate.id, available)) return false;
-    if (authorModelIds.includes(candidate.id)) return false;
+    if (authorModelIds.some((id) => sameModel(id, candidate.id))) return false;
     if (
       authorFamilies.includes(candidate.family) &&
       !familiesWithKnownIds.has(candidate.family)

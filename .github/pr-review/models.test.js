@@ -125,6 +125,13 @@ describe("selectReviewerModel", () => {
     assert.equal(result.reviewer.id, "composer-2.5");
   });
 
+  it("does not review a suffixed author id with the same model", () => {
+    const result = selectReviewerModel({
+      authorModelIds: ["grok-4.6-high"],
+    });
+    assert.equal(result.reviewer.id, "grok-4.5");
+  });
+
   it("accepts a catalog id that adds a suffix to the reviewer id", () => {
     const result = selectReviewerModel({
       authorModelIds: ["grok-4.7"],

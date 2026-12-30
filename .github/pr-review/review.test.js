@@ -163,6 +163,12 @@ describe("canReviewOnRunner", () => {
     error.code = "unauthorized";
     assert.equal(canReviewOnRunner(error), false);
   });
+
+  it("does not fall back on HTTP 401 even when the body is generic", () => {
+    const error = new Error("Cursor POST /v1/agents failed: 401 request failed");
+    error.status = 401;
+    assert.equal(canReviewOnRunner(error), false);
+  });
 });
 
 describe("clipDiff", () => {

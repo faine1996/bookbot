@@ -5,6 +5,15 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
+function redact(text) {
+  let output = String(text || "");
+  const key = String(process.env.CURSOR_API_KEY || "");
+  if (key) output = output.split(key).join("[redacted]");
+  const stripped = key.trim().replace(/^['"]|['"]$/g, "");
+  if (stripped && stripped !== key) output = output.split(stripped).join("[redacted]");
+  return output;
+}
+
 function cliPath() {
   if (process.env.CURSOR_AGENT_BIN) return process.env.CURSOR_AGENT_BIN;
   const installed = path.join(os.homedir(), ".local", "bin", "cursor-agent");
@@ -56,7 +65,7 @@ function main() {
 
   const stdout = String(child.stdout || "").trim();
   const stderr = String(child.stderr || "").trim();
-  if (stderr) console.error(stderr);
+  if (stderr) console.error(redact(stderr));
   if (child.error) {
     throw new Error(`CLI review failed: ${child.error.message}`);
   }

@@ -98,14 +98,16 @@ async function readJson(response) {
   }
 }
 
-async function fetchWithRetry(url, options) {
+async function fetchWithRetry(url, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const attempts = method === "GET" || method === "HEAD" ? FETCH_ATTEMPTS : 1;
   let lastError;
-  for (let attempt = 1; attempt <= FETCH_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       return await fetch(url, options);
     } catch (error) {
       lastError = error;
-      if (attempt === FETCH_ATTEMPTS) break;
+      if (attempt === attempts) break;
       await sleep(attempt * 1000);
     }
   }
@@ -399,7 +401,7 @@ async function runLocalReview({ selection, prompt, cwd }) {
   });
 
   const childOutput = [child.stdout, child.stderr].filter(Boolean).join("\n").trim();
-  if (childOutput) console.error(childOutput);
+  if (childOutput) console.error(redactSecrets(childOutput));
   if (child.error) {
     throw new Error(`Runner review failed: ${child.error.message}`);
   }
@@ -460,6 +462,7 @@ function isAuthError(error) {
   const code = String(error && error.code ? error.code : "").toLowerCase();
   const message = String(error && error.message ? error.message : "").toLowerCase();
   return (
+    (error && error.status === 401) ||
     message.includes("invalid user api key") ||
     code === "unauthorized" ||
     code === "api_key_not_found" ||
@@ -474,7 +477,12 @@ function canReviewOnRunner(error) {
 function setupHint(error) {
   const code = String(error && error.code ? error.code : "").toLowerCase();
   const message = String(error && error.message ? error.message : "").toLowerCase();
-  if (message.includes("invalid user api key") || code === "unauthorized" || code === "api_key_not_found") {
+  if (
+    (error && error.status === 401) ||
+    message.includes("invalid user api key") ||
+    code === "unauthorized" ||
+    code === "api_key_not_found"
+  ) {
     return "Create a **Grok Build** key in the dashboard under API Keys, not a Grok API key, then update the `CURSOR_API_KEY` secret.";
   }
   if (isUsageLimitError(error)) {
@@ -590,7 +598,7 @@ async function main() {
       const reviewText = await runLocalReview({
         selection,
         prompt: localPrompt,
-        cwd: process.env.GITHUB_WORKSPACE || process.cwd(),
+        cwd: process.env.REVIEW_WORKSPACE || process.env.GITHUB_WORKSPACE || process.cwd(),
       });
       const authorLabel =
         selection.authorModelIds.join(", ") ||
@@ -624,7 +632,7 @@ async function main() {
       );
       return;
     } catch (error) {
-      lastError = error;
+      console.error(`Runner review failed: ${redactSecrets(error.message || error)}`);
     }
   }
 
