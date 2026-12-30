@@ -10,8 +10,10 @@ const {
   isUsageLimitError,
   setupHint,
   clipDiff,
+  clipComment,
   collectAuthorText,
   redactSecrets,
+  canReviewOnRunner,
 } = require("./review");
 
 describe("formatApiError", () => {
@@ -128,6 +130,38 @@ describe("redactSecrets", () => {
       if (previous == null) delete process.env.CURSOR_API_KEY;
       else process.env.CURSOR_API_KEY = previous;
     }
+  });
+
+  it("removes a quoted key after the hook strips the quotes", () => {
+    const previous = process.env.CURSOR_API_KEY;
+    process.env.CURSOR_API_KEY = '"cursor-secret-value"';
+    try {
+      assert.equal(redactSecrets("key cursor-secret-value leaked"), "key [redacted] leaked");
+    } finally {
+      if (previous == null) delete process.env.CURSOR_API_KEY;
+      else process.env.CURSOR_API_KEY = previous;
+    }
+  });
+});
+
+describe("clipComment", () => {
+  it("keeps a short comment and marks a truncated one", () => {
+    assert.equal(clipComment("abc", 10), "abc");
+    assert.match(clipComment("abcdefghijk", 4), /Review truncated/);
+  });
+});
+
+describe("canReviewOnRunner", () => {
+  it("falls back when Cloud Agent launch is refused", () => {
+    const error = new Error("Cursor POST /v1/agents failed: 403 integration_not_connected");
+    error.code = "integration_not_connected";
+    assert.equal(canReviewOnRunner(error), true);
+  });
+
+  it("does not fall back when the API key is rejected", () => {
+    const error = new Error("Cursor POST /v1/agents failed: 401 unauthorized");
+    error.code = "unauthorized";
+    assert.equal(canReviewOnRunner(error), false);
   });
 });
 

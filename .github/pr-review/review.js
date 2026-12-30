@@ -195,15 +195,32 @@ function collectAuthorText(pr, commits) {
   return sources.flatMap((source) => authorshipMentions(source)).join("\n");
 }
 
-function redactSecrets(text) {
-  let output = String(text || "");
+function secretValues() {
+  const values = [];
   for (const name of ["CURSOR_API_KEY", "GITHUB_TOKEN"]) {
     const value = process.env[name];
-    if (value) output = output.split(value).join("[redacted]");
+    if (!value) continue;
+    values.push(value);
+    const stripped = value.trim().replace(/^['"]|['"]$/g, "");
+    if (stripped && stripped !== value) values.push(stripped);
+  }
+  return [...new Set(values.filter(Boolean))];
+}
+
+function redactSecrets(text) {
+  let output = String(text || "");
+  for (const value of secretValues()) {
+    output = output.split(value).join("[redacted]");
   }
   return output
     .replace(/(authorization:\s*(?:bearer|basic)\s+)\S+/gi, "$1[redacted]")
     .replace(/\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{8,}/gi, "[redacted]");
+}
+
+function clipComment(text, limit = 60000) {
+  const source = String(text || "");
+  if (source.length <= limit) return source;
+  return `${source.slice(0, limit)}\n\n[Review truncated at ${limit} characters.]`;
 }
 
 function modelFromAgentPayload(payload) {
@@ -323,7 +340,7 @@ async function upsertComment(repo, issueNumber, body) {
   const existing = comments.find(
     (comment) => comment.body && comment.body.includes(COMMENT_MARKER),
   );
-  const payload = { body: `${COMMENT_MARKER}\n${body}` };
+  const payload = { body: clipComment(redactSecrets(`${COMMENT_MARKER}\n${body}`)) };
   if (existing) {
     await github(`/repos/${repo}/issues/comments/${existing.id}`, {
       method: "PATCH",
@@ -439,6 +456,21 @@ function isUsageLimitError(error) {
   );
 }
 
+function isAuthError(error) {
+  const code = String(error && error.code ? error.code : "").toLowerCase();
+  const message = String(error && error.message ? error.message : "").toLowerCase();
+  return (
+    message.includes("invalid user api key") ||
+    code === "unauthorized" ||
+    code === "api_key_not_found" ||
+    code === "invalid_api_key"
+  );
+}
+
+function canReviewOnRunner(error) {
+  return Boolean(error) && !isAuthError(error);
+}
+
 function setupHint(error) {
   const code = String(error && error.code ? error.code : "").toLowerCase();
   const message = String(error && error.message ? error.message : "").toLowerCase();
@@ -536,7 +568,7 @@ async function main() {
     lastError = error;
   }
 
-  if (!launched && isUsageLimitError(lastError)) {
+  if (!launched && selection && canReviewOnRunner(lastError)) {
     console.error(`Cloud Agent launch failed: ${lastError.message}`);
     try {
       const diff = await githubDiff(repo, prNumber);
@@ -573,7 +605,7 @@ async function main() {
           `- Author model: \`${authorLabel}\``,
           `- Reviewer model: \`${selection.reviewer.id}\``,
           `- Why this reviewer: ${selection.reason}`,
-          "- Cloud Agent launch was blocked by the prepaid-balance check, so this review ran with the Cursor CLI on the GitHub runner.",
+          `- Cloud Agent launch failed (${lastError && lastError.code ? lastError.code : "launch error"}), so this review ran with the Cursor CLI on the GitHub runner.`,
           "",
           reviewText,
         ].join("\n"),
@@ -669,6 +701,8 @@ module.exports = {
   isUsageLimitError,
   setupHint,
   clipDiff,
+  clipComment,
   collectAuthorText,
   redactSecrets,
+  canReviewOnRunner,
 };
