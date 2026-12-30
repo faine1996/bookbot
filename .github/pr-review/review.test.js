@@ -7,7 +7,9 @@ const {
   formatApiError,
   modelIdsFromList,
   isInvalidModelError,
+  isUsageLimitError,
   setupHint,
+  clipDiff,
 } = require("./review");
 
 describe("formatApiError", () => {
@@ -60,5 +62,20 @@ describe("launch errors", () => {
   it("explains a Grok API key used by mistake", () => {
     const error = new Error("Cursor POST /v1/agents failed: 401 Invalid User API Key");
     assert.match(setupHint(error), /Grok Build/);
+  });
+
+  it("detects the prepaid-balance launch refusal", () => {
+    const error = new Error(
+      "Cursor POST /v1/agents failed: 400 usage_limit_exceeded: Your prepaid balance is used up.",
+    );
+    error.code = "usage_limit_exceeded";
+    assert.equal(isUsageLimitError(error), true);
+  });
+});
+
+describe("clipDiff", () => {
+  it("keeps a short diff and marks a truncated one", () => {
+    assert.equal(clipDiff("abc", 10), "abc");
+    assert.match(clipDiff("abcdefghijk", 4), /Diff truncated/);
   });
 });

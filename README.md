@@ -9,7 +9,7 @@ Every pull request on any branch starts an independent review. The hook lives in
 
 The reviewer always uses a different Grok model from the one that wrote the change. Code written with Grok 4.7 is reviewed by Grok 4.6. If that older model also wrote the change, the hook falls back to Grok 4.5, then Composer 2.5. These are first-party Grok Build models, so the review stays on the included plan.
 
-The hook reads the author model from the pull request text, commit messages, and any linked Grok Build cloud agent. It then launches a review agent that comments on the pull request and leaves the code unchanged.
+The hook reads the author model from the pull request text, commit messages, and any linked Grok Build cloud agent. It then launches a review agent that comments on the pull request and leaves the code unchanged. If Cloud Agent launch is refused by the prepaid-balance check, the hook runs a read-only review on the GitHub runner and posts that review on the pull request.
 
 ### One-time setup
 

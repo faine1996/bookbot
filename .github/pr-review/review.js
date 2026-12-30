@@ -284,6 +284,53 @@ async function upsertComment(repo, issueNumber, body) {
   return created.id;
 }
 
+async function githubDiff(repo, prNumber) {
+  const response = await fetchWithRetry(`https://api.github.com/repos/${repo}/pulls/${prNumber}`, {
+    headers: {
+      ...githubHeaders(),
+      Accept: "application/vnd.github.diff",
+    },
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`GitHub GET pull request diff failed: ${response.status} ${text.slice(0, 300)}`);
+  }
+  return text;
+}
+
+function clipDiff(diff, limit = 80000) {
+  if (!diff) return "(The pull request diff was empty.)";
+  if (diff.length <= limit) return diff;
+  return `${diff.slice(0, limit)}\n\n[Diff truncated at ${limit} characters.]`;
+}
+
+async function runLocalReview({ selection, prompt, cwd }) {
+  const { Agent } = await import("@cursor/sdk");
+  const result = await Agent.prompt(prompt, {
+    apiKey: apiKey(),
+    model: { id: selection.reviewer.id },
+    tools: ["read", "grep", "glob", "ls"],
+    local: {
+      cwd,
+      sandboxOptions: { enabled: true },
+    },
+  });
+  if (!result || result.status !== "finished") {
+    const detail =
+      (result && result.error && (result.error.message || result.error.code)) ||
+      (result && result.status) ||
+      "local review did not finish";
+    const error = new Error(`Local review failed: ${detail}`);
+    error.code = result && result.error && result.error.code;
+    throw error;
+  }
+  const text = String(result.result || "").trim();
+  if (!text) {
+    throw new Error("Local review finished without any review text.");
+  }
+  return text;
+}
+
 async function launchReviewer({ pr, repoUrl, selection, prompt }) {
   return cursor("/v1/agents", {
     method: "POST",
@@ -308,11 +355,24 @@ function isInvalidModelError(error) {
   );
 }
 
+function isUsageLimitError(error) {
+  const code = String(error && error.code ? error.code : "").toLowerCase();
+  const message = String(error && error.message ? error.message : "").toLowerCase();
+  return (
+    code === "usage_limit_exceeded" ||
+    message.includes("usage_limit_exceeded") ||
+    message.includes("prepaid balance")
+  );
+}
+
 function setupHint(error) {
   const code = String(error && error.code ? error.code : "").toLowerCase();
   const message = String(error && error.message ? error.message : "").toLowerCase();
   if (message.includes("invalid user api key") || code === "unauthorized" || code === "api_key_not_found") {
     return "Create a **Grok Build** key in the dashboard under API Keys, not a Grok API key, then update the `CURSOR_API_KEY` secret.";
+  }
+  if (isUsageLimitError(error)) {
+    return "Cloud Agent launch through the API is checking prepaid credit instead of included Grok usage. The hook will try a read-only review on the GitHub runner when that happens.";
   }
   if (code === "integration_not_connected" || code === "repository_access") {
     return "Connect this GitHub repository to Grok Build so the review agent can open the pull request.";
@@ -392,6 +452,65 @@ async function main() {
     lastError = error;
   }
 
+  if (!launched && isUsageLimitError(lastError)) {
+    try {
+      const diff = await githubDiff(repo, prNumber);
+      const localPrompt = [
+        reviewPrompt({
+          pr,
+          selection,
+          baseRef: pr.base.ref,
+          headRef: pr.head.ref,
+        }),
+        "",
+        "The Cloud Agents API could not start a review agent, so you are reviewing on the GitHub Actions runner.",
+        "Use only the read-only tools. Do not edit files.",
+        "Return the pull request review comment as your final answer.",
+        "",
+        "Pull request diff:",
+        clipDiff(diff),
+      ].join("\n");
+      const reviewText = await runLocalReview({
+        selection,
+        prompt: localPrompt,
+        cwd: process.env.GITHUB_WORKSPACE || process.cwd(),
+      });
+      const authorLabel =
+        selection.authorModelIds.join(", ") ||
+        selection.authorFamilies.join(", ") ||
+        "unknown";
+      await upsertComment(
+        repo,
+        prNumber,
+        [
+          "## Independent PR review",
+          "",
+          `- Author model: \`${authorLabel}\``,
+          `- Reviewer model: \`${selection.reviewer.id}\``,
+          `- Why this reviewer: ${selection.reason}`,
+          "- Cloud Agent launch was blocked by the prepaid-balance check, so this review ran on the GitHub runner.",
+          "",
+          reviewText,
+        ].join("\n"),
+      );
+      console.log(
+        JSON.stringify(
+          {
+            pr: prNumber,
+            authorModelIds: selection.authorModelIds,
+            reviewer: selection.reviewer.id,
+            mode: "local-fallback",
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
   if (!launched) {
     const hint = setupHint(lastError);
     await upsertComment(
@@ -462,5 +581,7 @@ module.exports = {
   formatApiError,
   modelIdsFromList,
   isInvalidModelError,
+  isUsageLimitError,
   setupHint,
+  clipDiff,
 };

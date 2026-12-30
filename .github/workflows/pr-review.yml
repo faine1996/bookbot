@@ -24,7 +24,7 @@ jobs:
     name: Independent model review
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Check out review hook
         uses: actions/checkout@v4
@@ -32,10 +32,13 @@ jobs:
       - name: Use Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "22.13"
 
       - name: Test model selection
         run: node --test .github/pr-review/models.test.js .github/pr-review/review.test.js
+
+      - name: Install review SDK
+        run: npm install --no-save @cursor/sdk@1.7.0
 
       - name: Launch independent reviewer
         env:
