@@ -1,0 +1,43 @@
+name: Personal PR review
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-pr-review
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Review ready personal pull requests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Check out the reviewer
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Use Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13"
+
+      - name: Test the reviewer
+        run: node --test .github/pr-review/models.test.js .github/pr-review/review.test.js .github/pr-review/scan.test.js
+
+      - name: Install Cursor CLI
+        run: |
+          curl https://cursor.com/install -fsS | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Review ready pull requests on the personal account
+        env:
+          GH_REVIEW_TOKEN: ${{ secrets.GH_REVIEW_TOKEN }}
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+        run: node .github/pr-review/scan.js
