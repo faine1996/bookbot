@@ -1,0 +1,310 @@
+"use strict";
+
+const {
+  extractAgentIds,
+  extractFamilies,
+  extractModelIds,
+  familyOf,
+  selectReviewerModel,
+} = require("./models");
+
+const COMMENT_MARKER = "<!-- pr-review-hook -->";
+const CURSOR_API = process.env.CURSOR_API_BASE || "https://api.cursor.com";
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} is required`);
+  }
+  return value;
+}
+
+function githubHeaders() {
+  return {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${required("GITHUB_TOKEN")}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "bookbot-pr-review-hook",
+  };
+}
+
+function cursorHeaders() {
+  const key = required("CURSOR_API_KEY");
+  return {
+    Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+}
+
+async function readJson(response) {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text };
+  }
+}
+
+async function github(path, options = {}) {
+  const response = await fetch(`https://api.github.com${path}`, {
+    ...options,
+    headers: { ...githubHeaders(), ...(options.headers || {}) },
+  });
+  const body = await readJson(response);
+  if (!response.ok) {
+    const message = body && body.message ? body.message : response.statusText;
+    throw new Error(`GitHub ${options.method || "GET"} ${path} failed: ${message}`);
+  }
+  return body;
+}
+
+async function cursor(path, options = {}) {
+  const response = await fetch(`${CURSOR_API}${path}`, {
+    ...options,
+    headers: { ...cursorHeaders(), ...(options.headers || {}) },
+  });
+  const body = await readJson(response);
+  if (!response.ok) {
+    const message =
+      (body && (body.message || body.error || body.raw)) || response.statusText;
+    throw new Error(`Cursor ${options.method || "GET"} ${path} failed: ${message}`);
+  }
+  return body;
+}
+
+async function paginate(path) {
+  const items = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const join = path.includes("?") ? "&" : "?";
+    const batch = await github(`${path}${join}per_page=100&page=${page}`);
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    items.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return items;
+}
+
+function collectText(pr, commits) {
+  return [
+    pr.title,
+    pr.body,
+    pr.head && pr.head.ref,
+    ...commits.map((commit) => commit.commit && commit.commit.message),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function modelFromAgentPayload(payload) {
+  if (!payload || typeof payload !== "object") return [];
+  const ids = [];
+  const candidates = [
+    payload.originalModelName,
+    payload.modelName,
+    payload.model && payload.model.id,
+    payload.model && payload.model.modelId,
+    payload.modelSelection && payload.modelSelection.modelId,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      ids.push(candidate.trim().toLowerCase());
+    }
+  }
+  return ids;
+}
+
+async function lookupAgentModels(agentIds) {
+  const modelIds = [];
+  for (const agentId of agentIds) {
+    try {
+      const agent = await cursor(`/v1/agents/${agentId}`);
+      modelIds.push(...modelFromAgentPayload(agent));
+      if (agent && agent.latestRunId) {
+        const run = await cursor(`/v1/agents/${agentId}/runs/${agent.latestRunId}`);
+        modelIds.push(...modelFromAgentPayload(run));
+      }
+    } catch (error) {
+      console.warn(`Could not read author model for ${agentId}: ${error.message}`);
+    }
+  }
+  return modelIds;
+}
+
+async function listAvailableModels() {
+  try {
+    const payload = await cursor("/v1/models");
+    const items = (payload && payload.items) || [];
+    return items
+      .map((item) => item && item.id)
+      .filter(Boolean)
+      .map((id) => String(id).toLowerCase());
+  } catch (error) {
+    console.warn(`Could not list models: ${error.message}`);
+    return null;
+  }
+}
+
+function reviewPrompt({ pr, selection, baseRef, headRef }) {
+  const author =
+    selection.authorModelIds.length > 0
+      ? selection.authorModelIds.join(", ")
+      : selection.authorFamilies.length > 0
+        ? selection.authorFamilies.join(", ")
+        : "unknown (treat as human-written or unlabeled)";
+
+  return [
+    `Review pull request ${pr.html_url} and leave feedback on that pull request.`,
+    "",
+    " Independence rule:",
+    `- The change was written with: ${author}.`,
+    `- You are reviewing with: ${selection.reviewer.id}.`,
+    "- Stay independent. Judge the code on its merits. Do not assume the author's approach is correct.",
+    "",
+    "Scope:",
+    `- Base branch: ${baseRef}`,
+    `- Head branch: ${headRef}`,
+    "- Read the diff and the surrounding code it touches.",
+    "- Look for bugs, missed edge cases, broken appointment or calendar behavior, security issues, and missing tests.",
+    "",
+    "Hard limits:",
+    "- Do not edit files, commit, push, or open another pull request.",
+    "- Do not approve or merge.",
+    "- Post one GitHub pull request review comment with your findings.",
+    "- Use COMMENT, never APPROVE or REQUEST_CHANGES, unless a finding is a clear defect.",
+    "- If you request changes, keep the tone specific and actionable.",
+    "- Name files and lines. Skip style nits.",
+    "- Start the comment with: Independent review by " + selection.reviewer.id + ".",
+    "- If the diff is sound, say so in a short comment and mention anything worth a second look.",
+  ].join("\n");
+}
+
+async function upsertComment(repo, issueNumber, body) {
+  const comments = await paginate(`/repos/${repo}/issues/${issueNumber}/comments`);
+  const existing = comments.find(
+    (comment) => comment.body && comment.body.includes(COMMENT_MARKER),
+  );
+  const payload = { body: `${COMMENT_MARKER}\n${body}` };
+  if (existing) {
+    await github(`/repos/${repo}/issues/comments/${existing.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return existing.id;
+  }
+  const created = await github(`/repos/${repo}/issues/${issueNumber}/comments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return created.id;
+}
+
+async function launchReviewer({ pr, repoUrl, selection, prompt }) {
+  return cursor("/v1/agents", {
+    method: "POST",
+    body: JSON.stringify({
+      name: `PR review #${pr.number} (${selection.reviewer.id})`.slice(0, 100),
+      prompt: { text: prompt },
+      model: { id: selection.reviewer.id },
+      repos: [{ url: repoUrl, prUrl: pr.html_url }],
+      autoCreatePR: false,
+      workOnCurrentBranch: false,
+    }),
+  });
+}
+
+async function main() {
+  const repo = required("GITHUB_REPOSITORY");
+  const prNumber = Number(required("PR_NUMBER"));
+  const repoUrl = process.env.REPO_URL || `https://github.com/${repo}`;
+
+  if (!process.env.CURSOR_API_KEY) {
+    const message = [
+      "## Independent PR review skipped",
+      "",
+      "This repository's review hook needs a `CURSOR_API_KEY` Actions secret.",
+      "Create a key in the Grok Build dashboard under API Keys, then add it at",
+      `https://github.com/${repo}/settings/secrets/actions.`,
+      "",
+      "After the secret is in place, re-run the **PR review** workflow or push a new commit.",
+    ].join("\n");
+    await upsertComment(repo, prNumber, message);
+    throw new Error("CURSOR_API_KEY is not set");
+  }
+
+  const pr = await github(`/repos/${repo}/pulls/${prNumber}`);
+  if (pr.head && pr.head.repo && pr.head.repo.full_name !== repo) {
+    console.log("Skipping fork pull request.");
+    return;
+  }
+
+  const commits = await paginate(`/repos/${repo}/pulls/${prNumber}/commits`);
+  const text = collectText(pr, commits);
+  const agentIds = extractAgentIds(text);
+  const lookedUp = await lookupAgentModels(agentIds);
+  const authorModelIds = [...extractModelIds(text), ...lookedUp];
+  const authorFamilies = [
+    ...extractFamilies(text),
+    ...authorModelIds.map(familyOf),
+  ];
+  const availableModelIds = await listAvailableModels();
+  const selection = selectReviewerModel({
+    authorModelIds,
+    authorFamilies,
+    availableModelIds: availableModelIds || undefined,
+  });
+
+  const prompt = reviewPrompt({
+    pr,
+    selection,
+    baseRef: pr.base.ref,
+    headRef: pr.head.ref,
+  });
+  const launched = await launchReviewer({ pr, repoUrl, selection, prompt });
+  const agent = launched.agent || launched;
+  const agentUrl = agent.url || (agent.id ? `https://cursor.com/agents/${agent.id}` : "");
+
+  const authorLabel =
+    selection.authorModelIds.join(", ") ||
+    selection.authorFamilies.join(", ") ||
+    "unknown";
+
+  await upsertComment(
+    repo,
+    prNumber,
+    [
+      "## Independent PR review started",
+      "",
+      `- Author model: \`${authorLabel}\``,
+      `- Reviewer model: \`${selection.reviewer.id}\``,
+      `- Why this reviewer: ${selection.reason}`,
+      agentUrl ? `- Review run: ${agentUrl}` : "",
+      "",
+      "The reviewer will post findings on this pull request. It uses a different model from the one that wrote the change.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
+
+  console.log(
+    JSON.stringify(
+      {
+        pr: prNumber,
+        authorModelIds: selection.authorModelIds,
+        reviewer: selection.reviewer.id,
+        agentId: agent.id || null,
+        agentUrl,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+main().catch((error) => {
+  console.error(error.message || error);
+  process.exit(1);
+});
