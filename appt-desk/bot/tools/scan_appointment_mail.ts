@@ -12,10 +12,7 @@ export default defineTool({
   }),
   async execute({ query, maxResults }, ctx) {
     const connection = connectionName(ctx.host.mcp, ["account"]);
-    const tool = await resolveToolName(ctx.host.mcp, connection, [
-      "search_emails",
-      "Gmail/search_emails",
-    ]);
+    const tool = await resolveToolName(ctx.host.mcp, connection, ["search_emails"]);
     const result = await ctx.host.mcp.callTool(connection, tool, {
       query: query ?? "in:inbox newer_than:2d",
       maxResults: maxResults ?? 15,

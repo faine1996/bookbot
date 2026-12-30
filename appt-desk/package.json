@@ -5,7 +5,8 @@
   "description": "agent project: appt-desk",
   "scripts": {
     "check": "tsc --noEmit",
-    "dev": "agent-sdk dev"
+    "dev": "agent-sdk dev",
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@grok/agent-sdk": "^0.8.7",

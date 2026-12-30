@@ -1,8 +1,8 @@
 import { defineTool } from "@grok/agent-sdk/tools";
 import * as z from "zod/v4";
 import { JERUSALEM_TIME_ZONE } from "../lib/jerusalem.js";
-import { connectionName, parseMcpJson, resolveToolName } from "../lib/mcp.js";
-import { planAppointmentWindows } from "../lib/windows.js";
+import { connectionName, mcpText, resolveToolName } from "../lib/mcp.js";
+import { planAppointmentWindows, type TimedWindow } from "../lib/windows.js";
 
 const inputSchema = z.object({
   title: z.string().min(1),
@@ -15,12 +15,19 @@ const inputSchema = z.object({
   source: z.string().optional(),
 });
 
-type BookInput = z.infer<typeof inputSchema>;
-
-function dedupeKey(input: BookInput): string {
-  const title = input.title.trim().toLowerCase().replace(/\s+/g, " ");
-  return `booked:${input.date}:${input.time}:${title}`;
+// Keyed by start time only: each mail scan may word the same appointment's title differently.
+function dedupeKey(input: { date: string; time: string }): string {
+  return `booked:${input.date}:${input.time}`;
 }
+
+type Slot = "before" | "appointment" | "evening" | "weekend";
+
+type BookingRecord = {
+  title: string;
+  date: string;
+  time: string;
+  written: Slot[];
+};
 
 type CalendarMcp = {
   names(): string[];
@@ -47,7 +54,7 @@ async function createReminderEvent(
     description: string;
     location?: string;
   },
-): Promise<string> {
+): Promise<void> {
   const result = await mcp.callTool(connection, tool, {
     calendarId: "primary",
     summary: event.summary,
@@ -62,14 +69,15 @@ async function createReminderEvent(
     reminders: [{ method: "popup", minutes: 0 }],
   });
   if (result.isError) {
-    throw new Error(`Calendar write failed for "${event.summary}".`);
+    throw new Error(
+      `Calendar write failed for "${event.summary}": ${mcpText(result) || "no detail"}`,
+    );
   }
-  return JSON.stringify(parseMcpJson(result));
 }
 
 export default defineTool({
   description:
-    "Write free calendar reminders for an appointment in Asia/Jerusalem. Creates reminders 90 minutes before, at the start, and at 20:00 the evening before. Adds the weekend-before reminder only when includeWeekendBefore is true. Does not mark the time as busy.",
+    "Write free calendar reminders for an appointment in Asia/Jerusalem. Creates reminders 90 minutes before, at the start, and at 20:00 the evening before. Adds the weekend-before reminder only when includeWeekendBefore is true, also for an appointment that is already booked. Skips reminders that already exist and times that have passed. Does not mark the time as busy.",
   effect: "idempotent",
   inputSchema,
   dryRunResult: (input) => ({
@@ -91,23 +99,23 @@ export default defineTool({
       };
     }
 
-    const existing = await ctx.host.kv.get(key);
-    if (existing) {
+    const now = Date.now();
+    if (Date.parse(windows.appointmentStart) <= now) {
       return {
         booked: false,
-        alreadyBooked: true,
-        key,
-        existing,
+        inPast: true,
+        reason: "The appointment start has already passed.",
         windows,
       };
     }
 
-    const connection = connectionName(ctx.host.mcp, ["calendar"]);
-    const tool = await resolveToolName(ctx.host.mcp, connection, [
-      "create_event",
-      "Google-calendar/create_event",
-      "Google Calendar/create_event",
-    ]);
+    const existing = (await ctx.host.kv.get(key)) as BookingRecord | undefined;
+    const record: BookingRecord = existing ?? {
+      title: input.title,
+      date: input.date,
+      time: input.time,
+      written: [],
+    };
 
     const notes = [
       `Appointment start: ${windows.appointmentStart} (${JERUSALEM_TIME_ZONE})`,
@@ -117,55 +125,53 @@ export default defineTool({
       .filter((line): line is string => Boolean(line))
       .join("\n");
 
-    const before = await createReminderEvent(ctx.host.mcp, connection, tool, {
-      summary: `In 90 minutes: ${input.title}`,
-      startTime: windows.before.start,
-      endTime: windows.before.end,
-      description: notes,
-      location: input.location,
-    });
-
-    const appointment = await createReminderEvent(ctx.host.mcp, connection, tool, {
-      summary: input.title,
-      startTime: windows.appointment.start,
-      endTime: windows.appointment.end,
-      description: notes,
-      location: input.location,
-    });
-
-    const evening = await createReminderEvent(ctx.host.mcp, connection, tool, {
-      summary: `Tomorrow: ${input.title}`,
-      startTime: windows.eveningBefore.start,
-      endTime: windows.eveningBefore.end,
-      description: `Evening reminder for ${input.title} at ${input.time} on ${input.date}.`,
-      location: input.location,
-    });
-
-    let weekend: string | null = null;
+    const wanted: Array<{ slot: Slot; summary: string; window: TimedWindow }> = [
+      { slot: "evening", summary: `Tomorrow ${record.time}: ${record.title}`, window: windows.eveningBefore },
+      { slot: "before", summary: `In 90 minutes: ${record.title}`, window: windows.before },
+      { slot: "appointment", summary: record.title, window: windows.appointment },
+    ];
     if (input.includeWeekendBefore) {
-      weekend = await createReminderEvent(ctx.host.mcp, connection, tool, {
-        summary: `This weekend: ${input.title}`,
-        startTime: windows.weekendBefore.start,
-        endTime: windows.weekendBefore.end,
-        description: `Weekend-before reminder for ${input.title} at ${input.time} on ${input.date}.`,
-        location: input.location,
+      wanted.unshift({
+        slot: "weekend",
+        summary: `${record.date} ${record.time}: ${record.title}`,
+        window: windows.weekendBefore,
       });
     }
 
-    const record = {
-      title: input.title,
-      date: input.date,
-      time: input.time,
-      includeWeekendBefore: Boolean(input.includeWeekendBefore),
-      windows,
-    };
-    await ctx.host.kv.put(key, record);
+    const missing = wanted.filter(({ slot }) => !record.written.includes(slot));
+    const skippedPast = missing
+      .filter(({ window }) => Date.parse(window.start) <= now)
+      .map(({ slot }) => slot);
+    const toWrite = missing.filter(({ slot }) => !skippedPast.includes(slot));
 
-    return {
-      booked: true,
-      key,
-      windows,
-      events: { before, appointment, evening, weekend },
-    };
+    if (toWrite.length === 0) {
+      return {
+        booked: false,
+        alreadyBooked: true,
+        existing: record,
+        skippedPast,
+        windows,
+      };
+    }
+
+    const connection = connectionName(ctx.host.mcp, ["calendar"]);
+    const tool = await resolveToolName(ctx.host.mcp, connection, ["create_event"]);
+
+    const added: Slot[] = [];
+    for (const { slot, summary, window } of toWrite) {
+      await createReminderEvent(ctx.host.mcp, connection, tool, {
+        summary,
+        startTime: window.start,
+        endTime: window.end,
+        description: notes,
+        location: input.location,
+      });
+      // Saved after every write so a retry adds only what is still missing.
+      record.written.push(slot);
+      await ctx.host.kv.put(key, record);
+      added.push(slot);
+    }
+
+    return { booked: true, title: record.title, added, skippedPast, windows };
   },
 });
