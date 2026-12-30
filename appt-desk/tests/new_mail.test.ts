@@ -19,10 +19,15 @@ function harness(calendarConnected = true, reply?: Record<string, unknown>) {
           : calendarConnected
             ? [{ name: "Google-calendar-create_event" }]
             : [],
-      callTool: async () => ({
-        content: [{ type: "text", text: JSON.stringify({ messages: inbox }) }],
-        ...reply,
-      }),
+      callTool: async (_connection: string, _tool: string, args?: Record<string, unknown>) => {
+        const start = Number(args?.pageToken ?? 0);
+        const end = start + Number(args?.maxResults);
+        const page = {
+          messages: inbox.slice(start, end),
+          ...(end < inbox.length ? { nextPageToken: String(end) } : {}),
+        };
+        return { content: [{ type: "text", text: JSON.stringify(page) }], ...reply };
+      },
     },
   };
   const scan = () => handOverNewMail(host, async (message) => runs.push(message));
@@ -62,4 +67,15 @@ test("an unexpected format fails instead of looking like an empty inbox", async 
     await assert.rejects(scan(), /unexpected format/);
     assert.equal(store.size, 0);
   }
+});
+
+test("hands over unseen mail beyond the first page", async () => {
+  const { scan, inbox, runs } = harness();
+  await scan();
+  for (let n = 0; n < 35; n += 1) {
+    inbox.push({ id: `old-${n}`, subject: "Older" });
+  }
+  assert.equal(await scan(), 35);
+  assert.match(runs[1], /"id":"old-34"/);
+  assert.equal(await scan(), 0);
 });
