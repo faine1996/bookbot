@@ -22,7 +22,7 @@ concurrency:
 jobs:
   review:
     name: Independent model review
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -76,7 +76,7 @@ jobs:
 
       - name: Test model selection
         if: steps.pr.outputs.skip != 'true'
-        run: node --test .github/pr-review/models.test.js .github/pr-review/review.test.js
+        run: node --test .github/pr-review/models.test.js .github/pr-review/review.test.js .github/pr-review/scan.test.js
 
       - name: Install Cursor CLI
         if: steps.pr.outputs.skip != 'true'

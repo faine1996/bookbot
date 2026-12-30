@@ -203,6 +203,14 @@ describe("canReviewOnRunner", () => {
   });
 });
 
+describe("review prompt scope", () => {
+  it("asks for logic flaws and syntax errors", () => {
+    const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "review.js"), "utf8");
+    assert.match(source, /obvious logic flaws and syntax errors/);
+    assert.doesNotMatch(source, /appointment or calendar/);
+  });
+});
+
 describe("clipDiff", () => {
   it("keeps a short diff and marks a truncated one", () => {
     assert.equal(clipDiff("abc", 10), "abc");

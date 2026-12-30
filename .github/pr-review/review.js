@@ -14,6 +14,7 @@ const {
 } = require("./models");
 
 const COMMENT_MARKER = "<!-- pr-review-hook -->";
+const PERSONAL_OWNER = "faine1996";
 const CURSOR_API = process.env.CURSOR_API_BASE || "https://api.cursor.com";
 const FETCH_ATTEMPTS = 3;
 
@@ -201,7 +202,7 @@ function collectAuthorText(pr, commits) {
 
 function secretValues() {
   const values = [];
-  for (const name of ["CURSOR_API_KEY", "GITHUB_TOKEN"]) {
+  for (const name of ["CURSOR_API_KEY", "GITHUB_TOKEN", "GH_REVIEW_TOKEN"]) {
     const value = process.env[name];
     if (!value) continue;
     values.push(value);
@@ -325,7 +326,9 @@ function reviewPrompt({ pr, selection, baseRef, headRef }) {
     `- Base branch: ${baseRef}`,
     `- Head branch: ${headRef}`,
     "- Read the diff and the surrounding code it touches.",
-    "- Look for bugs, missed edge cases, broken appointment or calendar behavior, security issues, and missing tests.",
+    "- Report obvious logic flaws and syntax errors.",
+    "- Name the file and line. Say what the code does and what is wrong.",
+    "- Skip style nits, missing tests, and speculative redesigns.",
     "",
     "Hard limits:",
     "- Do not edit files, commit, push, or open another pull request.",
@@ -333,18 +336,92 @@ function reviewPrompt({ pr, selection, baseRef, headRef }) {
     "- Post one GitHub pull request review comment with your findings.",
     "- Use COMMENT, never APPROVE or REQUEST_CHANGES, unless a finding is a clear defect.",
     "- If you request changes, keep the tone specific and actionable.",
-    "- Name files and lines. Skip style nits.",
     "- Start the comment with: Independent review by " + selection.reviewer.id + ".",
-    "- If the diff is sound, say so in a short comment and mention anything worth a second look.",
+    "- If you find no obvious logic flaw or syntax error, say that in a short comment.",
   ].join("\n");
 }
 
-async function upsertComment(repo, issueNumber, body) {
-  const comments = await paginate(`/repos/${repo}/issues/${issueNumber}/comments`);
-  const existing = comments.find(
-    (comment) => comment.body && comment.body.includes(COMMENT_MARKER),
+function reviewedShaMarker(sha) {
+  return `<!-- reviewed-sha: ${sha} -->`;
+}
+
+function reviewStartedShaMarker(sha) {
+  return `<!-- review-started-sha: ${sha} -->`;
+}
+
+function commentHasReviewedSha(body, sha) {
+  return Boolean(
+    body &&
+      sha &&
+      body.includes(COMMENT_MARKER) &&
+      body.includes(reviewedShaMarker(sha)),
   );
-  const payload = { body: clipComment(redactSecrets(`${COMMENT_MARKER}\n${body}`)) };
+}
+
+function commentHasRecentReviewStart(comment, sha, now = Date.now()) {
+  if (!comment || !comment.body || !sha) return false;
+  if (!comment.body.includes(COMMENT_MARKER)) return false;
+  if (!comment.body.includes(reviewStartedShaMarker(sha))) return false;
+  const updated = Date.parse(comment.updated_at || comment.created_at || "");
+  if (!Number.isFinite(updated)) return false;
+  return now - updated < 60 * 60 * 1000;
+}
+
+async function currentCommentLogin() {
+  try {
+    const me = await github("/user");
+    if (me && me.login) return me.login;
+  } catch (error) {
+    console.warn(`Could not read the review token user: ${error.message}`);
+  }
+  return "github-actions[bot]";
+}
+
+function reviewHasFindings(comments, sha, authors) {
+  const started = comments.find(
+    (comment) =>
+      isTrustedHookComment(comment, authors) &&
+      comment.body.includes(reviewStartedShaMarker(sha)),
+  );
+  if (!started) return false;
+  const startedAt = Date.parse(started.created_at || started.updated_at || "");
+  return comments.some((comment) => {
+    if (!comment || !comment.body || !comment.body.includes("Independent review by")) return false;
+    const created = Date.parse(comment.created_at || "");
+    return Number.isFinite(startedAt) && Number.isFinite(created) && created >= startedAt;
+  });
+}
+
+function isTrustedHookComment(comment, authors) {
+  return Boolean(
+    comment &&
+      comment.body &&
+      comment.body.includes(COMMENT_MARKER) &&
+      comment.user &&
+      authors.has(comment.user.login),
+  );
+}
+
+function reviewSkipReason(pr, repo) {
+  const owner = String(repo || "").split("/")[0];
+  if (!pr || pr.state !== "open") return "Skipping a pull request that is not open.";
+  if (pr.draft) return "Skipping a draft pull request until it is marked ready.";
+  if (owner !== PERSONAL_OWNER) return "Skipping a repository outside the personal account.";
+  if (!pr.user || pr.user.login !== owner) return "Skipping a pull request opened by someone else.";
+  if (pr.head && pr.head.repo && pr.head.repo.full_name !== repo) {
+    return "Skipping fork pull request.";
+  }
+  return "";
+}
+
+async function upsertComment(repo, issueNumber, body, sha, startedSha) {
+  const comments = await paginate(`/repos/${repo}/issues/${issueNumber}/comments`);
+  const login = await currentCommentLogin();
+  const existing = comments.find((comment) => isTrustedHookComment(comment, new Set([login])));
+  const markers = [COMMENT_MARKER];
+  if (sha) markers.push(reviewedShaMarker(sha));
+  if (startedSha) markers.push(reviewStartedShaMarker(startedSha));
+  const payload = { body: clipComment(redactSecrets(`${markers.join("\n")}\n${body}`)) };
   if (existing) {
     await github(`/repos/${repo}/issues/comments/${existing.id}`, {
       method: "PATCH",
@@ -508,9 +585,9 @@ async function main() {
     const message = [
       "## Independent PR review skipped",
       "",
-      "This repository's review hook needs a `CURSOR_API_KEY` Actions secret.",
+      "This review needs a `CURSOR_API_KEY` Actions secret on `faine1996/bookbot`.",
       "Create a **Grok Build** key in the dashboard under API Keys, then add it at",
-      `https://github.com/${repo}/settings/secrets/actions.`,
+      "https://github.com/faine1996/bookbot/settings/secrets/actions.",
       "",
       "After the secret is in place, re-run the **PR review** workflow or push a new commit.",
     ].join("\n");
@@ -519,10 +596,12 @@ async function main() {
   }
 
   const pr = await github(`/repos/${repo}/pulls/${prNumber}`);
-  if (pr.head && pr.head.repo && pr.head.repo.full_name !== repo) {
-    console.log("Skipping fork pull request.");
+  const skip = reviewSkipReason(pr, repo);
+  if (skip) {
+    console.log(skip);
     return;
   }
+  const headSha = pr.head && pr.head.sha;
 
   const commits = await paginate(`/repos/${repo}/pulls/${prNumber}/commits`);
   const text = collectText(pr, commits);
@@ -628,6 +707,7 @@ async function main() {
           "",
           reviewText,
         ].join("\n"),
+        headSha,
       );
       console.log(
         JSON.stringify(
@@ -690,6 +770,8 @@ async function main() {
     ]
       .filter(Boolean)
       .join("\n"),
+    null,
+    headSha,
   );
 
   console.log(
@@ -726,4 +808,12 @@ module.exports = {
   collectAuthorText,
   redactSecrets,
   canReviewOnRunner,
+  reviewSkipReason,
+  commentHasReviewedSha,
+  commentHasRecentReviewStart,
+  reviewHasFindings,
+  isTrustedHookComment,
+  reviewedShaMarker,
+  reviewStartedShaMarker,
+  COMMENT_MARKER,
 };
