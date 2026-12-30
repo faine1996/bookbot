@@ -32,6 +32,10 @@ describe("extractors", () => {
     assert.deepEqual(extractModelIds("Wrote this with Grok 4.7"), ["grok-4.7"]);
   });
 
+  it("ignores words that are not model versions", () => {
+    assert.deepEqual(extractModelIds("Grok-authored change"), []);
+  });
+
   it("finds cloud agent ids in a pull request footer", () => {
     const body =
       "Open https://cursor.com/agents/bc-16129e48-aaba-46ea-889f-86d425cadc91";
@@ -113,6 +117,11 @@ describe("selectReviewerModel", () => {
 
   it("does not review a Grok-authored change with Grok when the version is unknown", () => {
     const result = selectReviewerModel({ authorFamilies: ["grok"] });
+    assert.equal(result.reviewer.id, "composer-2.5");
+  });
+
+  it("does not treat a non-version token as a known Grok version", () => {
+    const result = selectReviewerModel({ authorModelIds: ["grok-authored"] });
     assert.equal(result.reviewer.id, "composer-2.5");
   });
 

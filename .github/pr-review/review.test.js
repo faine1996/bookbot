@@ -88,6 +88,34 @@ describe("collectAuthorText", () => {
     assert.match(text, /Grok 4.7/);
     assert.doesNotMatch(text, /Composer 2.5/);
   });
+
+  it("does not treat reviewer names in commit messages as the author", () => {
+    const text = collectAuthorText(
+      {
+        title: "Add a pull request review hook that uses an older Grok model",
+        body: "Code written with Grok 4.7 is reviewed by Grok 4.6. Fallback is Composer 2.5.",
+        head: { ref: "cursor/pr-review-hook-dc91" },
+      },
+      [
+        {
+          commit: {
+            message:
+              "Review pull requests with an older Grok model\nCode written with Grok 4.7 is reviewed by Grok 4.6, with Grok 4.5 and Composer 2.5 as fallbacks",
+          },
+        },
+        {
+          commit: {
+            message: "Keep the reviewer off the author model\nGrok 4.6 reviewed a Grok-authored change.",
+          },
+        },
+      ],
+    );
+    assert.match(text, /Grok 4.7/);
+    assert.match(text, /Grok/);
+    assert.doesNotMatch(text, /Grok 4.6/);
+    assert.doesNotMatch(text, /Grok 4.5/);
+    assert.doesNotMatch(text, /Composer 2.5/);
+  });
 });
 
 describe("redactSecrets", () => {

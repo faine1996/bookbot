@@ -9,6 +9,7 @@ const {
   extractFamilies,
   extractModelIds,
   familyOf,
+  isVersionedModelId,
   selectReviewerModel,
 } = require("./models");
 
@@ -169,20 +170,29 @@ function collectText(pr, commits) {
     .join("\n");
 }
 
+const AUTHORSHIP_RE =
+  /(?:written|authored|generated|created|implemented)\s+(?:with|by|using)\s+((?:grok|composer|claude|gemini|muse|gpt)(?:[-\s][\w.]+)?)/gi;
+const FAMILY_AUTHOR_RE =
+  /\b(grok|composer|claude|gemini|muse|gpt)[- ]authored\b/gi;
+
+function authorshipMentions(text) {
+  const found = [];
+  const source = String(text || "");
+  AUTHORSHIP_RE.lastIndex = 0;
+  for (const match of source.matchAll(AUTHORSHIP_RE)) found.push(match[1]);
+  FAMILY_AUTHOR_RE.lastIndex = 0;
+  for (const match of source.matchAll(FAMILY_AUTHOR_RE)) found.push(match[1]);
+  return found;
+}
+
 function collectAuthorText(pr, commits) {
-  const body = String((pr && pr.body) || "");
-  const authorship = [];
-  const phrase =
-    /(?:written|authored|generated|created|implemented)\s+(?:with|by|using)\s+((?:grok|composer|claude|gemini|muse|gpt)(?:[-\s][\w.]+)?)/gi;
-  for (const match of body.matchAll(phrase)) authorship.push(match[1]);
-  return [
-    pr.title,
-    pr.head && pr.head.ref,
-    ...authorship,
-    ...commits.map((commit) => commit.commit && commit.commit.message),
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const sources = [
+    pr && pr.title,
+    pr && pr.body,
+    pr && pr.head && pr.head.ref,
+    ...(commits || []).map((commit) => commit.commit && commit.commit.message),
+  ];
+  return sources.flatMap((source) => authorshipMentions(source)).join("\n");
 }
 
 function redactSecrets(text) {
@@ -236,7 +246,8 @@ async function lookupAgentModels(agentIds) {
         modelIds.push(...runModels);
       }
       if (found.length === 0) {
-        console.warn(`Author model missing from agent ${agentId}`);
+        const keys = agent && typeof agent === "object" ? Object.keys(agent).join(",") : "";
+        console.warn(`Author model missing from agent ${agentId}; keys: ${keys}`);
       }
     } catch (error) {
       console.warn(`Could not read author model for ${agentId}: ${error.message}`);
@@ -476,7 +487,9 @@ async function main() {
   const authorText = collectAuthorText(pr, commits);
   const agentIds = extractAgentIds(text);
   const lookedUp = await lookupAgentModels(agentIds);
-  const authorModelIds = [...extractModelIds(authorText), ...lookedUp];
+  const authorModelIds = [...extractModelIds(authorText), ...lookedUp].filter(
+    (id) => isVersionedModelId(id) || familyOf(id) !== "unknown",
+  );
   const authorFamilies = [
     ...extractFamilies(authorText),
     ...authorModelIds.map(familyOf),

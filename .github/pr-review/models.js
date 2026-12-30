@@ -53,10 +53,17 @@ function modelIsAvailable(candidateId, availableIds) {
   );
 }
 
+function isVersionedModelId(modelId) {
+  const id = String(modelId || "").toLowerCase();
+  return Boolean(id) && /\d/.test(id) && familyOf(id) !== "unknown";
+}
+
 function extractModelIds(text) {
   if (!text) return [];
   const source = String(text);
-  const ids = (source.match(MODEL_ID_RE) || []).map((id) => id.toLowerCase());
+  const ids = (source.match(MODEL_ID_RE) || [])
+    .map((id) => id.toLowerCase())
+    .filter(isVersionedModelId);
   SPACED_MODEL_RE.lastIndex = 0;
   for (const match of source.matchAll(SPACED_MODEL_RE)) {
     ids.push(`${match[1].toLowerCase()}-${match[2]}`);
@@ -90,9 +97,11 @@ function extractAgentIds(text) {
  * @param {string[]} [input.excludeModelIds] Reviewer IDs already rejected by the API
  */
 function selectReviewerModel(input = {}) {
-  const authorModelIds = unique((input.authorModelIds || []).map((id) => String(id).toLowerCase()));
+  const rawAuthorIds = unique((input.authorModelIds || []).map((id) => String(id).toLowerCase()));
+  const authorModelIds = rawAuthorIds.filter(isVersionedModelId);
   const authorFamilies = unique([
     ...(input.authorFamilies || []),
+    ...rawAuthorIds.map(familyOf),
     ...authorModelIds.map(familyOf),
   ]).filter((family) => family && family !== "unknown");
 
@@ -142,5 +151,6 @@ module.exports = {
   extractModelIds,
   extractFamilies,
   extractAgentIds,
+  isVersionedModelId,
   selectReviewerModel,
 };
