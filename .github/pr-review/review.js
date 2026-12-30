@@ -1,5 +1,9 @@
 "use strict";
 
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const {
   extractAgentIds,
   extractFamilies,
@@ -305,26 +309,37 @@ function clipDiff(diff, limit = 80000) {
 }
 
 async function runLocalReview({ selection, prompt, cwd }) {
-  const { Agent } = await import("@cursor/sdk");
-  const result = await Agent.prompt(prompt, {
-    apiKey: apiKey(),
-    model: { id: selection.reviewer.id },
-    tools: ["read", "grep", "glob", "ls"],
-    local: {
-      cwd,
-      sandboxOptions: { enabled: true },
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-review-"));
+  const promptFile = path.join(workDir, "prompt.txt");
+  const outputFile = path.join(workDir, "review.txt");
+  fs.writeFileSync(promptFile, prompt);
+
+  const child = spawnSync(process.execPath, [path.join(__dirname, "local-review.js")], {
+    cwd,
+    encoding: "utf8",
+    timeout: 20 * 60 * 1000,
+    env: {
+      ...process.env,
+      CURSOR_API_KEY: apiKey(),
+      REVIEW_PROMPT_FILE: promptFile,
+      REVIEW_OUT: outputFile,
+      REVIEW_MODEL: selection.reviewer.id,
+      GITHUB_WORKSPACE: cwd,
     },
   });
-  if (!result || result.status !== "finished") {
-    const detail =
-      (result && result.error && (result.error.message || result.error.code)) ||
-      (result && result.status) ||
-      "local review did not finish";
-    const error = new Error(`Local review failed: ${detail}`);
-    error.code = result && result.error && result.error.code;
-    throw error;
+
+  if (child.error) {
+    throw new Error(`Local review failed: ${child.error.message}`);
   }
-  const text = String(result.result || "").trim();
+  if (child.signal) {
+    throw new Error(`Local review crashed with ${child.signal}.`);
+  }
+  if (child.status !== 0) {
+    const detail = String(child.stderr || child.stdout || `exit ${child.status}`).trim();
+    throw new Error(`Local review failed: ${detail}`);
+  }
+
+  const text = fs.readFileSync(outputFile, "utf8").trim();
   if (!text) {
     throw new Error("Local review finished without any review text.");
   }
