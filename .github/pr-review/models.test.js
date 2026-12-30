@@ -28,6 +28,10 @@ describe("extractors", () => {
     assert.deepEqual(extractFamilies(text).sort(), ["claude", "grok"]);
   });
 
+  it("reads spaced model names such as Grok 4.7", () => {
+    assert.deepEqual(extractModelIds("Wrote this with Grok 4.7"), ["grok-4.7"]);
+  });
+
   it("finds cloud agent ids in a pull request footer", () => {
     const body =
       "Open https://cursor.com/agents/bc-16129e48-aaba-46ea-889f-86d425cadc91";
@@ -103,6 +107,19 @@ describe("selectReviewerModel", () => {
     const result = selectReviewerModel({
       authorModelIds: ["grok-4.7"],
       availableModelIds: [],
+    });
+    assert.equal(result.reviewer.id, "grok-4.6");
+  });
+
+  it("does not review a Grok-authored change with Grok when the version is unknown", () => {
+    const result = selectReviewerModel({ authorFamilies: ["grok"] });
+    assert.equal(result.reviewer.id, "composer-2.5");
+  });
+
+  it("accepts a catalog id that adds a suffix to the reviewer id", () => {
+    const result = selectReviewerModel({
+      authorModelIds: ["grok-4.7"],
+      availableModelIds: ["grok-4.6-high", "grok-4.7"],
     });
     assert.equal(result.reviewer.id, "grok-4.6");
   });

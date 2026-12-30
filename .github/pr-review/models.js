@@ -24,6 +24,9 @@ const MODEL_PATTERNS = [
 const MODEL_ID_RE =
   /\b(?:claude|gpt|gemini|grok|composer|muse)(?:-[\w.]+)+\b/gi;
 
+const SPACED_MODEL_RE =
+  /\b(grok|composer|claude|gemini|muse|gpt)\s+(\d+(?:\.\d+)?)\b/gi;
+
 function familyOf(modelId) {
   const id = String(modelId || "").toLowerCase();
   if (!id) return "unknown";
@@ -44,9 +47,21 @@ function unique(values) {
   return [...new Set(values.filter(Boolean))];
 }
 
+function modelIsAvailable(candidateId, availableIds) {
+  return availableIds.some(
+    (id) => id === candidateId || id.startsWith(`${candidateId}-`) || id.startsWith(`${candidateId}[`),
+  );
+}
+
 function extractModelIds(text) {
   if (!text) return [];
-  return unique(String(text).match(MODEL_ID_RE) || []).map((id) => id.toLowerCase());
+  const source = String(text);
+  const ids = (source.match(MODEL_ID_RE) || []).map((id) => id.toLowerCase());
+  SPACED_MODEL_RE.lastIndex = 0;
+  for (const match of source.matchAll(SPACED_MODEL_RE)) {
+    ids.push(`${match[1].toLowerCase()}-${match[2]}`);
+  }
+  return unique(ids);
 }
 
 function extractFamilies(text) {
@@ -84,14 +99,21 @@ function selectReviewerModel(input = {}) {
   const availableIds = (input.availableModelIds || [])
     .map((id) => String(id).toLowerCase())
     .filter(Boolean);
-  const available = availableIds.length > 0 ? new Set(availableIds) : null;
+  const available = availableIds.length > 0 ? availableIds : null;
   const excluded = new Set(
     (input.excludeModelIds || []).map((id) => String(id).toLowerCase()),
   );
+  const familiesWithKnownIds = new Set(authorModelIds.map(familyOf));
 
   const pool = REVIEWER_POOL.filter((candidate) => {
-    if (available && !available.has(candidate.id)) return false;
+    if (available && !modelIsAvailable(candidate.id, available)) return false;
     if (authorModelIds.includes(candidate.id)) return false;
+    if (
+      authorFamilies.includes(candidate.family) &&
+      !familiesWithKnownIds.has(candidate.family)
+    ) {
+      return false;
+    }
     if (excluded.has(candidate.id)) return false;
     return true;
   });

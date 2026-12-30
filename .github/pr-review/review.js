@@ -169,6 +169,33 @@ function collectText(pr, commits) {
     .join("\n");
 }
 
+function collectAuthorText(pr, commits) {
+  const body = String((pr && pr.body) || "");
+  const authorship = [];
+  const phrase =
+    /(?:written|authored|generated|created|implemented)\s+(?:with|by|using)\s+((?:grok|composer|claude|gemini|muse|gpt)(?:[-\s][\w.]+)?)/gi;
+  for (const match of body.matchAll(phrase)) authorship.push(match[1]);
+  return [
+    pr.title,
+    pr.head && pr.head.ref,
+    ...authorship,
+    ...commits.map((commit) => commit.commit && commit.commit.message),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function redactSecrets(text) {
+  let output = String(text || "");
+  for (const name of ["CURSOR_API_KEY", "GITHUB_TOKEN"]) {
+    const value = process.env[name];
+    if (value) output = output.split(value).join("[redacted]");
+  }
+  return output
+    .replace(/(authorization:\s*(?:bearer|basic)\s+)\S+/gi, "$1[redacted]")
+    .replace(/\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{8,}/gi, "[redacted]");
+}
+
 function modelFromAgentPayload(payload) {
   if (!payload || typeof payload !== "object") return [];
   const ids = [];
@@ -181,10 +208,18 @@ function modelFromAgentPayload(payload) {
   ];
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim()) {
+      ids.push(...extractModelIds(candidate));
       ids.push(candidate.trim().toLowerCase());
     }
   }
-  return ids;
+  if (ids.length === 0) {
+    for (const [key, value] of Object.entries(payload)) {
+      if (!/model/i.test(key)) continue;
+      if (typeof value === "string") ids.push(...extractModelIds(value), value.trim().toLowerCase());
+      else if (value && typeof value === "object") ids.push(...modelFromAgentPayload(value));
+    }
+  }
+  return [...new Set(ids.filter(Boolean))];
 }
 
 async function lookupAgentModels(agentIds) {
@@ -192,10 +227,16 @@ async function lookupAgentModels(agentIds) {
   for (const agentId of agentIds) {
     try {
       const agent = await cursor(`/v1/agents/${agentId}`);
-      modelIds.push(...modelFromAgentPayload(agent));
+      const found = modelFromAgentPayload(agent);
+      modelIds.push(...found);
       if (agent && agent.latestRunId) {
         const run = await cursor(`/v1/agents/${agentId}/runs/${agent.latestRunId}`);
-        modelIds.push(...modelFromAgentPayload(run));
+        const runModels = modelFromAgentPayload(run);
+        found.push(...runModels);
+        modelIds.push(...runModels);
+      }
+      if (found.length === 0) {
+        console.warn(`Author model missing from agent ${agentId}`);
       }
     } catch (error) {
       console.warn(`Could not read author model for ${agentId}: ${error.message}`);
@@ -319,7 +360,8 @@ async function runLocalReview({ selection, prompt, cwd }) {
     encoding: "utf8",
     timeout: 20 * 60 * 1000,
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
       CURSOR_API_KEY: apiKey(),
       REVIEW_PROMPT_FILE: promptFile,
       REVIEW_OUT: outputFile,
@@ -349,7 +391,7 @@ async function runLocalReview({ selection, prompt, cwd }) {
   if (!text) {
     throw new Error("Runner review finished without any review text.");
   }
-  return text;
+  return redactSecrets(text);
 }
 
 async function launchReviewer({ pr, repoUrl, selection, prompt }) {
@@ -431,13 +473,21 @@ async function main() {
 
   const commits = await paginate(`/repos/${repo}/pulls/${prNumber}/commits`);
   const text = collectText(pr, commits);
+  const authorText = collectAuthorText(pr, commits);
   const agentIds = extractAgentIds(text);
   const lookedUp = await lookupAgentModels(agentIds);
-  const authorModelIds = [...extractModelIds(text), ...lookedUp];
+  const authorModelIds = [...extractModelIds(authorText), ...lookedUp];
   const authorFamilies = [
-    ...extractFamilies(text),
+    ...extractFamilies(authorText),
     ...authorModelIds.map(familyOf),
   ];
+  console.log(
+    JSON.stringify({
+      agentIds,
+      authorModelIds,
+      authorFamilies,
+    }),
+  );
   const availableModelIds = await listAvailableModels();
   const rejectedModelIds = [];
 
@@ -606,4 +656,6 @@ module.exports = {
   isUsageLimitError,
   setupHint,
   clipDiff,
+  collectAuthorText,
+  redactSecrets,
 };

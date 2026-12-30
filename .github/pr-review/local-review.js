@@ -46,7 +46,11 @@ function main() {
       encoding: "utf8",
       timeout: 20 * 60 * 1000,
       maxBuffer: 10 * 1024 * 1024,
-      env: process.env,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        CURSOR_API_KEY: apiKey,
+      },
     },
   );
 

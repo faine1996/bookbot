@@ -10,6 +10,8 @@ const {
   isUsageLimitError,
   setupHint,
   clipDiff,
+  collectAuthorText,
+  redactSecrets,
 } = require("./review");
 
 describe("formatApiError", () => {
@@ -70,6 +72,34 @@ describe("launch errors", () => {
     );
     error.code = "usage_limit_exceeded";
     assert.equal(isUsageLimitError(error), true);
+  });
+});
+
+describe("collectAuthorText", () => {
+  it("ignores reviewer model names that only describe the hook", () => {
+    const text = collectAuthorText(
+      {
+        title: "Add a pull request review hook",
+        body: "Code written with Grok 4.7 is reviewed by Grok 4.6. Fallback is Composer 2.5.",
+        head: { ref: "cursor/pr-review-hook" },
+      },
+      [],
+    );
+    assert.match(text, /Grok 4.7/);
+    assert.doesNotMatch(text, /Composer 2.5/);
+  });
+});
+
+describe("redactSecrets", () => {
+  it("removes the review key from posted text", () => {
+    const previous = process.env.CURSOR_API_KEY;
+    process.env.CURSOR_API_KEY = "cursor-secret-value";
+    try {
+      assert.equal(redactSecrets("key cursor-secret-value leaked"), "key [redacted] leaked");
+    } finally {
+      if (previous == null) delete process.env.CURSOR_API_KEY;
+      else process.env.CURSOR_API_KEY = previous;
+    }
   });
 });
 
