@@ -328,14 +328,20 @@ async function runLocalReview({ selection, prompt, cwd }) {
     },
   });
 
+  const childOutput = [child.stdout, child.stderr].filter(Boolean).join("\n").trim();
+  if (childOutput) console.error(childOutput);
   if (child.error) {
     throw new Error(`Local review failed: ${child.error.message}`);
   }
   if (child.signal) {
-    throw new Error(`Local review crashed with ${child.signal}.`);
+    throw new Error(
+      childOutput
+        ? `Local review crashed with ${child.signal}: ${childOutput}`
+        : `Local review crashed with ${child.signal}.`,
+    );
   }
   if (child.status !== 0) {
-    const detail = String(child.stderr || child.stdout || `exit ${child.status}`).trim();
+    const detail = childOutput || `exit ${child.status}`;
     throw new Error(`Local review failed: ${detail}`);
   }
 
