@@ -40,6 +40,13 @@ jobs:
       - name: Install review SDK
         run: npm install --no-save @cursor/sdk@1.7.0
 
+      - name: Diagnose reviewer runtime
+        continue-on-error: true
+        env:
+          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node .github/pr-review/diagnose.js
+
       - name: Launch independent reviewer
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

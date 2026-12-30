@@ -14,8 +14,11 @@ async function main() {
   }
 
   const prompt = fs.readFileSync(promptFile, "utf8");
+  console.error("local review: importing sdk");
   const { Agent, JsonlLocalAgentStore } = await import("@cursor/sdk");
+  console.error("local review: sdk imported");
   const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-review-store-"));
+  console.error(`local review: starting ${modelId}`);
   const result = await Agent.prompt(prompt, {
     apiKey,
     model: { id: modelId },

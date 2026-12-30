@@ -337,7 +337,7 @@ async function runLocalReview({ selection, prompt, cwd }) {
     throw new Error(
       childOutput
         ? `Local review crashed with ${child.signal}: ${childOutput}`
-        : `Local review crashed with ${child.signal}.`,
+        : `Local review crashed with ${child.signal} and printed no output.`,
     );
   }
   if (child.status !== 0) {
@@ -474,6 +474,7 @@ async function main() {
   }
 
   if (!launched && isUsageLimitError(lastError)) {
+    console.error(`Cloud Agent launch failed: ${lastError.message}`);
     try {
       const diff = await githubDiff(repo, prNumber);
       const localPrompt = [
