@@ -3,8 +3,16 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 
-async function main() {
+function cliPath() {
+  if (process.env.CURSOR_AGENT_BIN) return process.env.CURSOR_AGENT_BIN;
+  const installed = path.join(os.homedir(), ".local", "bin", "cursor-agent");
+  if (fs.existsSync(installed)) return installed;
+  return "cursor-agent";
+}
+
+function main() {
   const promptFile = process.env.REVIEW_PROMPT_FILE;
   const outputFile = process.env.REVIEW_OUT;
   const modelId = process.env.REVIEW_MODEL;
@@ -14,38 +22,55 @@ async function main() {
   }
 
   const prompt = fs.readFileSync(promptFile, "utf8");
-  console.error("local review: importing sdk");
-  const { Agent, JsonlLocalAgentStore } = await import("@cursor/sdk");
-  console.error("local review: sdk imported");
-  const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-review-store-"));
-  console.error(`local review: starting ${modelId}`);
-  const result = await Agent.prompt(prompt, {
-    apiKey,
-    model: { id: modelId },
-    tools: ["read", "grep", "glob", "ls"],
-    local: {
-      cwd: process.env.GITHUB_WORKSPACE || process.cwd(),
-      sandboxOptions: { enabled: false },
-      store: new JsonlLocalAgentStore(storeDir),
+  const workspace = process.env.GITHUB_WORKSPACE || process.cwd();
+  const bin = cliPath();
+  console.error(`cli review: starting ${modelId} with ${bin}`);
+
+  const child = spawnSync(
+    bin,
+    [
+      "-p",
+      "--trust",
+      "--mode",
+      "ask",
+      "--model",
+      modelId,
+      "--output-format",
+      "text",
+      "--workspace",
+      workspace,
+      prompt,
+    ],
+    {
+      cwd: workspace,
+      encoding: "utf8",
+      timeout: 20 * 60 * 1000,
+      maxBuffer: 10 * 1024 * 1024,
+      env: process.env,
     },
-  });
+  );
 
-  if (!result || result.status !== "finished") {
-    const detail =
-      (result && result.error && (result.error.message || result.error.code)) ||
-      (result && result.status) ||
-      "local review did not finish";
-    throw new Error(`Local review failed: ${detail}`);
+  const stdout = String(child.stdout || "").trim();
+  const stderr = String(child.stderr || "").trim();
+  if (stderr) console.error(stderr);
+  if (child.error) {
+    throw new Error(`CLI review failed: ${child.error.message}`);
   }
-
-  const text = String(result.result || "").trim();
-  if (!text) {
-    throw new Error("Local review finished without any review text.");
+  if (child.signal) {
+    throw new Error(`CLI review crashed with ${child.signal}.`);
   }
-  fs.writeFileSync(outputFile, text);
+  if (child.status !== 0) {
+    throw new Error(`CLI review failed: ${stderr || stdout || `exit ${child.status}`}`);
+  }
+  if (!stdout) {
+    throw new Error("CLI review finished without any review text.");
+  }
+  fs.writeFileSync(outputFile, stdout);
 }
 
-main().catch((error) => {
+try {
+  main();
+} catch (error) {
   console.error(error && error.message ? error.message : error);
   process.exit(1);
-});
+}

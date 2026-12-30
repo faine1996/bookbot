@@ -37,15 +37,10 @@ jobs:
       - name: Test model selection
         run: node --test .github/pr-review/models.test.js .github/pr-review/review.test.js
 
-      - name: Install review SDK
-        run: npm install --no-save @cursor/sdk@1.7.0
-
-      - name: Diagnose reviewer runtime
-        continue-on-error: true
-        env:
-          CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node .github/pr-review/diagnose.js
+      - name: Install Cursor CLI
+        run: |
+          curl https://cursor.com/install -fsS | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Launch independent reviewer
         env:

@@ -331,23 +331,23 @@ async function runLocalReview({ selection, prompt, cwd }) {
   const childOutput = [child.stdout, child.stderr].filter(Boolean).join("\n").trim();
   if (childOutput) console.error(childOutput);
   if (child.error) {
-    throw new Error(`Local review failed: ${child.error.message}`);
+    throw new Error(`Runner review failed: ${child.error.message}`);
   }
   if (child.signal) {
     throw new Error(
       childOutput
-        ? `Local review crashed with ${child.signal}: ${childOutput}`
-        : `Local review crashed with ${child.signal} and printed no output.`,
+        ? `Runner review crashed with ${child.signal}: ${childOutput}`
+        : `Runner review crashed with ${child.signal} and printed no output.`,
     );
   }
   if (child.status !== 0) {
     const detail = childOutput || `exit ${child.status}`;
-    throw new Error(`Local review failed: ${detail}`);
+    throw new Error(`Runner review failed: ${detail}`);
   }
 
   const text = fs.readFileSync(outputFile, "utf8").trim();
   if (!text) {
-    throw new Error("Local review finished without any review text.");
+    throw new Error("Runner review finished without any review text.");
   }
   return text;
 }
@@ -393,7 +393,7 @@ function setupHint(error) {
     return "Create a **Grok Build** key in the dashboard under API Keys, not a Grok API key, then update the `CURSOR_API_KEY` secret.";
   }
   if (isUsageLimitError(error)) {
-    return "Cloud Agent launch through the API is checking prepaid credit instead of included Grok usage. The hook will try a read-only review on the GitHub runner when that happens.";
+    return "Cloud Agent launch through the API is checking prepaid credit instead of included Grok usage. The hook will try a read-only Cursor CLI review on the GitHub runner when that happens.";
   }
   if (code === "integration_not_connected" || code === "repository_access") {
     return "Connect this GitHub repository to Grok Build so the review agent can open the pull request.";
@@ -486,7 +486,7 @@ async function main() {
         }),
         "",
         "The Cloud Agents API could not start a review agent, so you are reviewing on the GitHub Actions runner.",
-        "Use only the read-only tools. Do not edit files.",
+        "Stay in ask mode. Read the repository. Do not edit files.",
         "Return the pull request review comment as your final answer.",
         "",
         "Pull request diff:",
@@ -510,7 +510,7 @@ async function main() {
           `- Author model: \`${authorLabel}\``,
           `- Reviewer model: \`${selection.reviewer.id}\``,
           `- Why this reviewer: ${selection.reason}`,
-          "- Cloud Agent launch was blocked by the prepaid-balance check, so this review ran on the GitHub runner.",
+          "- Cloud Agent launch was blocked by the prepaid-balance check, so this review ran with the Cursor CLI on the GitHub runner.",
           "",
           reviewText,
         ].join("\n"),
